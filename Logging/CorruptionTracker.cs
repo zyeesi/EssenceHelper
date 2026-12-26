@@ -9,13 +9,14 @@ namespace EssenceHelper;
 /// after, and the outcomes that best explain the change.
 ///
 /// "Before" is the last uncorrupted reading that held for SteadyReadMs, or at once when num_essences changes on an
-/// uncorrupted monolith (an Exalted Orb); "after" the first corrupted reading that held for SteadyReadMs. If the Vaal freed the monster instead, the monolith loses it: the released monster is the same entity, and the
+/// uncorrupted monolith (an Exalted Orb); "after" the first corrupted reading that held for SteadyReadMs, or at once
+/// when it differs from "before" and the label shows it too. If the Vaal freed the monster instead, the monolith loses it: the released monster is the same entity, and the
 /// essences it carries are the "after". A plain open, or a monolith released with one next to it, isn't logged.
 /// </summary>
 internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
 {
     // The label can take a few frames to rebuild after a Vaal Orb; a reading counts only once it has held this long.
-    private const long SteadyReadMs = 1000;
+    public const long SteadyReadMs = 1000;
 
     // The essence mods may show up on a released monster a moment after it leaves the monolith.
     private const long EssenceModWaitMs = 3000;
@@ -40,11 +41,15 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
     /// <summary>Lines to show over the monolith, when its corruption couldn't be explained.</summary>
     public string[] NoticeFor(long id) => _tracked.TryGetValue(id, out var t) ? t.Notice : null;
 
+    /// <summary>The monolith's "before" is taken, or once it is corrupted, its "after": using an orb or opening it loses nothing.</summary>
+    public bool HasReading(long id, bool isCorrupted)
+        => _tracked.TryGetValue(id, out var t) && (t.Done || (t.Before != null) != isCorrupted);
+
     /// <summary>Every tracked monolith with its last reading, for the debug scan.</summary>
     public IEnumerable<(EssenceMonolith Monolith, Essence[] Reading)> Monoliths
         => _tracked.Values.Where(t => t.Monolith != null).Select(t => (t.Monolith, t.Reading ?? []));
 
-    public void Track(EssenceMonolith monolith, Essence[] essences, bool isCorrupted, AtlasSetup atlas)
+    public void Track(EssenceMonolith monolith, Essence[] essences, bool isCorrupted, bool labelAgrees, AtlasSetup atlas)
     {
         if (!_tracked.TryGetValue(monolith.Id, out var t))
             _tracked[monolith.Id] = t = new Tracked();
@@ -71,10 +76,10 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
             t.Reading = essences;
             t.ReadingCorrupted = isCorrupted;
             t.ReadingSince = now;
-            return;
         }
 
-        if (now - t.ReadingSince < SteadyReadMs || essences.Length == 0)
+        var confirmed = isCorrupted && labelAgrees && t.Before != null && !t.Before.Essences.SequenceEqual(essences);
+        if (now - t.ReadingSince < (confirmed ? 0 : SteadyReadMs) || essences.Length == 0)
             return;
 
         if (!isCorrupted)

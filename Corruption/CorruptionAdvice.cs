@@ -24,6 +24,19 @@ public readonly record struct CorruptionDecision(CorruptionResult Result, bool G
 
 public static class CorruptionAdvice
 {
+    /// <summary>
+    /// "EXALT - no Exalted Orb" or "CORRUPT - no Vaal Orb" when the inventory can't cover the whole plan; null when it can,
+    /// or can't be read.
+    /// </summary>
+    public static string MissingOrb(CorruptionPlan plan, int? exaltedOrbs, int? vaalOrbs)
+    {
+        if (plan.Exalts > 0 && exaltedOrbs == 0)
+            return "EXALT - no Exalted Orb";
+        if (plan.Exalts > exaltedOrbs)
+            return $"EXALT x{plan.Exalts} - only {exaltedOrbs} Exalted Orb{(exaltedOrbs > 1 ? "s" : "")}";
+        return plan.Corrupt && vaalOrbs == 0 ? $"{plan.Text} - no Vaal Orb" : null;
+    }
+
     /// <summary>The plan's first step: "EXALT" or "CORRUPT".</summary>
     public static string PlanHeadline(CorruptionPlan plan) => plan.Exalts > 0 ? "EXALT" : "CORRUPT";
 

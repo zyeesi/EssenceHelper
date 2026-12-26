@@ -22,6 +22,8 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
     private CorruptionAdvisor _advisor;
     private CorruptionTracker _tracker;
     private ReleasedMonsters _released;
+    private readonly EssenceActions _actions = new();
+    private EssenceBridge _bridge;
     private OverlayRenderer _renderer;
     private bool _scanRequested;
 
@@ -42,6 +44,8 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         var icons = new EssenceIcons(Path.Combine(ConfigDirectory, "Icons"),
             Path.GetFullPath(Path.Combine(DirectoryFullName, "..", "..", "Temp", "NinjaPricer", "poescoutdata")), Error);
         _renderer = new OverlayRenderer(Graphics, Settings, icons);
+        _bridge = new EssenceBridge(_actions, _inventory, _prices, Settings, Latency);
+        _bridge.Register(GameController.PluginBridge);
 
         Settings.Debug.OpenLogFolder.OnPressed += () =>
         {
@@ -67,6 +71,7 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         _advisor.Clear();
         _tracker.Clear();
         _released.Clear();
+        _actions.Clear();
     }
 
     public override void Tick()
@@ -75,6 +80,8 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         var scan = _scanRequested ? new OffsetScan(GameController) : null;
         _scanRequested = false;
         var atlas = _atlas.Update();
+        _inventory.Refresh();
+        _actions.Ticked(Environment.TickCount64);
 
         if (Settings.Debug.WriteCorruptionLog)
             _tracker.CheckReleased();
@@ -90,7 +97,10 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
             var monolith = new EssenceMonolith(labelOnGround.ItemOnGround, GameController);
             if (monolith.IsReleased)
+            {
+                _actions.Released(monolith.Id);
                 continue;
+            }
 
             _monoliths.Add(View(monolith, label, atlas));
 
@@ -114,7 +124,8 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         var hidden = new List<PricedEssence>();
         Essence[] essences;
         var unreadHidden = 0;
-        if (monolith.Essences is { } fromMemory)
+        var fromMemory = monolith.Essences;
+        if (fromMemory != null)
         {
             var onLabel = label.Lines.Select(l => l.Essence).ToList();
             hidden.AddRange(fromMemory.Where(e => !onLabel.Remove(e)).Select(e => Priced(e, default, !isCorrupted)));
@@ -135,12 +146,31 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
                 corruption = _advisor.Advise(essences, atlas, UsableExalts(monolith, atlas));
         }
 
+        var labelAgrees = EssenceBridge.LabelAgrees(monolith, label, fromMemory);
+
         // Only a readable state counts here: a monolith whose state went away (released, unloaded) wasn't Vaaled.
         if (Settings.Debug.WriteCorruptionLog && unreadHidden == 0 && monolith.IsCorrupted is { } vaaled)
-            _tracker.Track(monolith, essences, vaaled, atlas);
+            _tracker.Track(monolith, essences, vaaled, labelAgrees, atlas);
 
-        return new MonolithView(monolith.Id, label, shown, hidden, unreadHidden, isCorrupted, corruption, atlas,
-            unpriced is { Length: > 0 } ? ["Can't advise, no price for:", .. unpriced] : _tracker.NoticeFor(monolith.Id), essences);
+        var view = new MonolithView(monolith.Id, label, shown, hidden, unreadHidden, isCorrupted, corruption, atlas,
+            unpriced is { Length: > 0 } ? ["Can't advise, no price for:", .. unpriced] : _tracker.NoticeFor(monolith.Id), essences,
+            corruption is { Go: true } d ? CorruptionAdvice.MissingOrb(d.Result.Plan, _inventory.ExaltedOrbs, _inventory.VaalOrbs) : null);
+        _bridge.Update(monolith, view, fromMemory, labelAgrees, unpriced,
+            !Settings.Debug.WriteCorruptionLog || _tracker.HasReading(monolith.Id, isCorrupted));
+        return view;
+    }
+
+    // The round trip to the server in ms.
+    private int? Latency()
+    {
+        try
+        {
+            return GameController.IngameState?.ServerData?.Latency;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // How many Exalted Orbs the plans can use: what the monolith can still take, and unless they are always suggested, no
@@ -150,7 +180,7 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         if (Settings.Corruption.CorruptOnly)
             return 0;
         var left = monolith.ExaltsLeft(atlas.ExaltLimit);
-        return left == 0 || Settings.Corruption.AlwaysSuggestExalts ? left : Math.Min(left, _inventory.ExaltedOrbs);
+        return left == 0 || Settings.Corruption.AlwaysSuggestExalts ? left : Math.Min(left, _inventory.ExaltedOrbs ?? 0);
     }
 
     private PricedEssence Priced(Essence essence, RectangleF rect, bool showUpgrade)

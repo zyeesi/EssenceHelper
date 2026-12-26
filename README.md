@@ -127,6 +127,34 @@ Atlas passive read in game:
 
 ![Atlas passive read in game](Sample_Atlas.png)
 
+## For plugin developers
+
+Other plugins, like an auto clicker, can ask what to do with a monolith over the PluginBridge. EssenceHelper never clicks anything itself.
+
+| Method | Type | |
+|---|---|---|
+| `EssenceHelper.InterfaceVersion` | `Func<int>` | Currently 1. Goes up when something below changes |
+| `EssenceHelper.GetAction` | `Func<long, (string Action, string Reason)>` | What to do now with the monolith with this entity id (`LabelOnGround.ItemOnGround.Id`) |
+| `EssenceHelper.OrbClicked` | `Action<long, string>` | Call it right after you click an orb, with the entity id and the action you followed |
+
+| Action | Do this |
+|---|---|
+| `Exalt` | Use one Exalted Orb, then call `OrbClicked` |
+| `Corrupt` | Use one Vaal Orb, then call `OrbClicked` |
+| `Open` | Release the monster: it is corrupted, or no orb is worth using |
+| `Wait` | Don't click, ask again next frame |
+| `Leave` | Don't click. There is no advice, or an orb is missing; the reason says which |
+| `NotSeen` | The monolith's label isn't on screen |
+
+An action is only given once the label, the game's essence list and the essence count agree. After `OrbClicked` it stays `Wait` until the game shows the orb's effect. If the essences changed with it, the next action follows at once; if they didn't, as when a Vaal Orb does nothing, it waits 1 second in case they are still on their way. An orb that did nothing within 0.5 seconds plus 3 times your latency (3 seconds at most) and is still in your inventory is advised again, up to 5 clicks.
+
+Actions follow your settings: with **Corrupt only** there is never an `Exalt`. When the advice needs an orb you don't have, the action is `Leave` and the reason (also shown on the monolith) is "EXALT - no Exalted Orb" or "CORRUPT - no Vaal Orb". The first only happens with **Suggest Exalted Orbs without having any** on; with it off and no Exalted Orb, the advice is for corrupting only. The methods can be called from any thread. Fetch them again for each use, so a reloaded EssenceHelper is picked up.
+
+```csharp
+var getAction = GameController.PluginBridge.GetMethod<Func<long, (string Action, string Reason)>>("EssenceHelper.GetAction");
+var (action, reason) = getAction?.Invoke(label.ItemOnGround.Id) ?? ("Leave", "EssenceHelper isn't loaded");
+```
+
 ## Debug
 
 - **Write calculation log:** saves the full calculation for each monolith.

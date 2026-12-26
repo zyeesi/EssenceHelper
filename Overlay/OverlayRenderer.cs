@@ -217,7 +217,7 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
     private void DrawAdvice(MonolithView monolith, CorruptionDecision decision, RectangleF region)
     {
         var warning = settings.Corruption.WarnAtlasNotRead && monolith.Atlas.NotFound ? "Open Atlas and Master panels" : null;
-        var headline = warning ?? decision.Headline;
+        var headline = warning ?? monolith.MissingOrb ?? decision.Headline;
         using (graphics.SetTextScale(warning != null ? TextScale : HeadlineTextScale))
         {
             var size = graphics.MeasureText(headline);
