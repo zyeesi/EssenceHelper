@@ -154,7 +154,7 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
         var view = new MonolithView(monolith.Id, label, shown, hidden, unreadHidden, isCorrupted, corruption, atlas,
             unpriced is { Length: > 0 } ? ["Can't advise, no price for:", .. unpriced] : _tracker.NoticeFor(monolith.Id), essences,
-            corruption is { Go: true } d ? CorruptionAdvice.MissingOrb(d.Result.Plan, _inventory.ExaltedOrbs, _inventory.VaalOrbs) : null);
+            corruption is { Go: true } d ? CorruptionAdvice.MissingOrb(d.Result.Step, _inventory.ExaltedOrbs, _inventory.VaalOrbs) : null);
         _bridge.Update(monolith, view, fromMemory, labelAgrees, unpriced,
             !Settings.Debug.WriteCorruptionLog || _tracker.HasReading(monolith.Id, isCorrupted));
         return view;
@@ -173,7 +173,7 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         }
     }
 
-    // How many Exalted Orbs the plans can use: what the monolith can still take, and unless they are always suggested, no
+    // How many Exalted Orbs the advice can use: what the monolith can still take, and unless they are always suggested, no
     // more than the player carries.
     private int UsableExalts(EssenceMonolith monolith, AtlasSetup atlas)
     {

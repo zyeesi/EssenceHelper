@@ -66,10 +66,8 @@ internal sealed class EssenceBridge(EssenceActions actions, PlayerInventory inve
         if (!decision.Go)
             return (EssenceAction.Open, decision.Reason);
 
-        // The whole plan's orbs, not just the next one: Exalted Orbs that only pay off with a Vaal Orb need that too.
         if (view.MissingOrb != null)
             return (EssenceAction.Leave, view.MissingOrb);
-        var plan = decision.Result.Plan;
-        return (plan.Exalts > 0 ? EssenceAction.Exalt : EssenceAction.Corrupt, plan.Text);
+        return (decision.Result.Step == CorruptionStep.Exalt ? EssenceAction.Exalt : EssenceAction.Corrupt, decision.Headline);
     }
 }

@@ -5,37 +5,27 @@ using System.Linq;
 
 namespace EssenceHelper;
 
-/// <summary>What to do with the monolith: apply Exalts Exalted Orbs, then corrupt it with a Vaal Orb or not.</summary>
-public readonly record struct CorruptionPlan(int Exalts, bool Corrupt)
+/// <summary>One orb used on the monolith. It is read and evaluated again after each.</summary>
+public enum CorruptionStep
 {
-    /// <summary>"CORRUPT", "EXALT", "EXALT x2 > CORRUPT".</summary>
-    public string Text => Exalts == 0 ? Corrupt ? "CORRUPT" : "LEAVE"
-        : $"EXALT{(Exalts > 1 ? $" x{Exalts}" : "")}{(Corrupt ? " > CORRUPT" : "")}";
+    /// <summary>Use a Vaal Orb.</summary>
+    Corrupt,
 
-    /// <summary>Every plan worth comparing: corrupt now, and for 1..exaltsLeft Exalted Orbs, exalt then stop or corrupt.</summary>
-    public static IEnumerable<CorruptionPlan> All(int exaltsLeft)
-    {
-        yield return new CorruptionPlan(0, true);
-        for (var n = 1; n <= exaltsLeft; n++)
-        {
-            yield return new CorruptionPlan(n, false);
-            yield return new CorruptionPlan(n, true);
-        }
-    }
+    /// <summary>Use an Exalted Orb.</summary>
+    Exalt,
 }
 
-/// <summary>Prices of the currency a plan spends.</summary>
+/// <summary>Prices of the currency a step spends.</summary>
 public readonly record struct CorruptionCosts(double VaalOrb, double ExaltedOrb)
 {
-    public double Of(CorruptionPlan plan) => (plan.Corrupt ? VaalOrb : 0) + plan.Exalts * ExaltedOrb;
+    public double Of(CorruptionStep step) => step == CorruptionStep.Exalt ? ExaltedOrb : VaalOrb;
 }
 
 public sealed record CorruptionResult(
-    CorruptionPlan Plan,
+    CorruptionStep Step,
     double CurrentValue,
     double ExpectedValue,
-    double VaalCost,
-    double ExaltCost,
+    double Cost,
     double UpgradeChance,
     double WinChance,
     double AverageWin,
@@ -44,8 +34,6 @@ public sealed record CorruptionResult(
     double UpgradeRollChance,
     double ExpectedUpgradeRolls)
 {
-    public double Cost => VaalCost + ExaltCost;
-
     public double ExpectedProfit => ExpectedValue - CurrentValue - Cost;
 
     public double LossChance => 1 - WinChance;
@@ -93,7 +81,7 @@ public sealed class CorruptionTrace
 }
 
 /// <summary>
-/// Exact expected value of a plan for an essence monolith: some Exalted Orbs, then a Vaal Orb or not. Every input that
+/// Exact expected value of one step on an essence monolith: an Exalted Orb or a Vaal Orb. Every input that
 /// can change (outcome chances, number of corruptions, added essence odds, prices, costs) is passed in; see
 /// CorruptionRules for what each one means.
 ///
@@ -119,7 +107,11 @@ public sealed class CorruptionTrace
 /// corrupted essences, each with its chance. So:
 ///   Expected value = sum over final states of chance x (known prices + sum of pool averages); exact.
 ///   Chance to profit, average win, average loss: counted over every combination of picked prices.
-///   Profit = final value - current value - cost of the plan.
+///   Profit = final value - current value - cost of the orb.
+///
+/// Exalting first (ProfitOfExaltingFirst) = expected profit of the Exalted Orb + what the monolith it leaves is worth going
+/// on with: the best of stopping (0), corrupting and exalting again. That is worked out per tier of the added essence, its
+/// type still a pick from the pool, and weighted with P(t).
 ///
 /// Example: Perfect A (2 ex) + Perfect B (3 ex), g = 1, q = 0, odds Freed 0.3, Add 0.3, Reroll 0.3, Upgrade 0.1,
 /// p = 0.2, e = 0.05, no type weights, Vaal Orb 4 ex, corrupt only.
@@ -153,8 +145,38 @@ public static class CorruptionModel
         => essences.All(e => !e.IsRegular || e.Tier >= LowestModelledTier);
 
     public static CorruptionResult Evaluate(IReadOnlyList<Essence> essences, CorruptionRules rules, IEssencePrices prices,
-        CorruptionCosts costs, CorruptionPlan plan, CorruptionTrace trace = null)
-        => new Walk(rules, prices, costs, plan, trace).Run(essences);
+        CorruptionCosts costs, CorruptionStep step, CorruptionTrace trace = null)
+        => new Walk(rules, prices, costs, step, trace).Run(essences);
+
+    /// <summary>
+    /// Expected profit of using an Exalted Orb now and then doing what pays best on average: stop, corrupt, or exalt again.
+    /// Compare it with the expected profit of corrupting now.
+    /// </summary>
+    /// <param name="exaltProfit">Expected profit of one Exalted Orb by itself.</param>
+    /// <param name="exalts">How many Exalted Orbs can be used, this one included.</param>
+    public static double ProfitOfExaltingFirst(IReadOnlyList<Essence> essences, CorruptionRules rules, IEssencePrices prices,
+        CorruptionCosts costs, double exaltProfit, int exalts)
+    {
+        // The added essences' order doesn't matter, only how many there are of each tier.
+        var known = new Dictionary<string, double>();
+        return Exalt([]);
+
+        double Exalt(int[] added)
+            => exaltProfit + rules.AddedEssence.TierChances.Sum(t => t.Chance * Best([.. added.Append(t.Tier).Order()]));
+
+        double Best(int[] added)
+        {
+            var key = string.Join(",", added);
+            if (known.TryGetValue(key, out var best))
+                return best;
+
+            var corrupt = new Walk(rules, prices, costs, CorruptionStep.Corrupt, null, averageOnly: true).Run(essences, added);
+            best = Math.Max(0, corrupt.ExpectedProfit);
+            if (added.Length < exalts)
+                best = Math.Max(best, Exalt(added));
+            return known[key] = best;
+        }
+    }
 
     /// <summary>One essence of the monolith during a walk: a known essence, or one of unknown type from a pool.</summary>
     private readonly record struct Slot(Essence Known, EssencePool Pool)
@@ -171,9 +193,9 @@ public static class CorruptionModel
 
     // Spreads the chance over the states each step can leave, merging identical states (the same essences, in any order),
     // and sums up the final ones. With a trace, states also keep apart by their path: the outcomes on the way, by kind
-    // ("Add Perfect > Upgrade x2").
-    private sealed class Walk(CorruptionRules rules, IEssencePrices prices, CorruptionCosts costs, CorruptionPlan plan,
-        CorruptionTrace trace)
+    // ("Add Perfect > Upgrade x2"). With averageOnly, the chance to profit and the average win and loss are left out (0).
+    private sealed class Walk(CorruptionRules rules, IEssencePrices prices, CorruptionCosts costs, CorruptionStep step,
+        CorruptionTrace trace, bool averageOnly = false)
     {
         /// <param name="Upgraded">An Upgrade moved an essence on the way.</param>
         /// <param name="Rolled">Upgrade was rolled on the way.</param>
@@ -198,27 +220,32 @@ public static class CorruptionModel
 
         private readonly EssencePools _pools = new(prices, rules.AddedEssence);
         private readonly Dictionary<PoolCounts, List<(double Sum, double P)>> _distributions = new();
-        private readonly double _cost = costs.Of(plan);
+        private readonly double _cost = costs.Of(step);
         private readonly bool _tracing = trace != null;
         private double _current;
         private double _ev, _upgradeChance, _winChance, _winProfit, _lossProfit, _expectedUpgrades, _rollChance, _expectedRolls;
 
         private States NewStates() => new(_tracing);
 
-        public CorruptionResult Run(IReadOnlyList<Essence> essences)
+        /// <param name="added">Tiers of essences of unknown type the monolith holds too.</param>
+        public CorruptionResult Run(IReadOnlyList<Essence> essences, IReadOnlyList<int> added = null)
         {
-            var start = essences.Select(e => new Slot(e, null)).ToArray();
+            var start = essences.Select(e => new Slot(e, null))
+                .Concat((added ?? []).Select(tier => new Slot(null, _pools.Random(tier))))
+                .ToArray();
             _current = Mean(ValueOf(start));
             if (_tracing)
                 trace.CurrentFormula = Formula(start);
 
             var states = NewStates();
             states.Add(new State(start, false, false, _tracing ? "" : null), 1);
-            for (var i = 0; i < plan.Exalts; i++)
-                states = Exalt(states);
 
-            var final = states;
-            if (plan.Corrupt)
+            States final;
+            if (step == CorruptionStep.Exalt)
+            {
+                final = Exalt(states);
+            }
+            else
             {
                 final = NewStates();
                 for (var i = 0; i < rules.GuaranteedCorruptions; i++)
@@ -245,7 +272,7 @@ public static class CorruptionModel
             }
 
             var lossChance = 1 - _winChance;
-            return new CorruptionResult(plan, _current, _ev, plan.Corrupt ? costs.VaalOrb : 0, plan.Exalts * costs.ExaltedOrb,
+            return new CorruptionResult(step, _current, _ev, _cost,
                 _upgradeChance, _winChance, _winChance > 1e-12 ? _winProfit / _winChance : 0,
                 lossChance > 1e-12 ? _lossProfit / lossChance : 0, _expectedUpgrades, _rollChance, _expectedRolls);
         }
@@ -349,6 +376,8 @@ public static class CorruptionModel
             var value = ValueOf(s);
             var mean = Mean(value);
             _ev += p * mean;
+            if (averageOnly)
+                return;
 
             double leafWin = 0, leafProfit = 0;
             var distribution = Distribution(value.Unknown);

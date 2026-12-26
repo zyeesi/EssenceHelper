@@ -213,7 +213,7 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
             DrawPrice(essence with { Rect = rowLine }, region);
     }
 
-    // The plan (or SKIP) over the monolith's name bar; instead of it, the warning when the Atlas passives weren't all read.
+    // The advised step (or SKIP) over the monolith's name bar; instead of it, the warning when the Atlas passives weren't all read.
     private void DrawAdvice(MonolithView monolith, CorruptionDecision decision, RectangleF region)
     {
         var warning = settings.Corruption.WarnAtlasNotRead && monolith.Atlas.NotFound ? "Open Atlas and Master panels" : null;

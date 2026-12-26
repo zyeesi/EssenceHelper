@@ -63,7 +63,7 @@ public static class CorruptionLog
         sb.AppendLine($"=== {DateTime.Now:yyyy-MM-dd HH:mm:ss}  {string.Join(" | ", essences)} ===");
         sb.AppendLine($"Atlas: {setupText}");
         sb.AppendLine($"Rules: {rules.Text}");
-        sb.AppendLine($"Plan: {r.Plan.Text}   Vaal Orb: {N(r.VaalCost)}   Exalted Orbs: {N(r.ExaltCost)}");
+        sb.AppendLine($"Step: {r.Step}   Cost: {N(r.Cost)}");
         sb.AppendLine();
 
         sb.AppendLine("Random essence prices (average = sum of price x chance; an empty pool is worth 0)");

@@ -127,8 +127,8 @@ public class CorruptionSettings
     public const string RiskLimitLoss = "Limit loss";
 
     [Menu("Corrupt only",
-        "Ignore Exalted Orbs: only advise CORRUPT or SKIP. When off, the advice is the next step of the best plan " +
-        "(EXALT, CORRUPT or SKIP), recalculated after each Exalted Orb")]
+        "Ignore Exalted Orbs: only advise CORRUPT or SKIP. When off, EXALT is advised when it pays off by itself " +
+        "and corrupting right away isn't better, or doesn't pass Risk. Recalculated after each orb")]
     public ToggleNode CorruptOnly { get; set; } = new ToggleNode(false);
 
     [JsonIgnore]
@@ -136,7 +136,7 @@ public class CorruptionSettings
     public bool SuggestsExalts => !CorruptOnly.Value;
 
     [Menu("Suggest Exalted Orbs without having any",
-        "Off: EXALT is only advised with an Exalted Orb in your inventory, and plans use no more than you carry.\n" +
+        "Off: EXALT is only advised with an Exalted Orb in your inventory, and counts no more than you carry.\n" +
         "On: Exalted Orbs are considered even when you carry none")]
     [ConditionalDisplay(nameof(SuggestsExalts))]
     public ToggleNode AlwaysSuggestExalts { get; set; } = new ToggleNode(false);

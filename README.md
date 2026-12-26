@@ -55,7 +55,7 @@ All prices are in Exalted Orbs (ex).
 |---|---|
 | Current value | What the essences on the monolith are worth now |
 | Expected value | What they are worth afterwards, averaged over every possible result |
-| Cost | The Vaal Orb and any Exalted Orbs used |
+| Cost | The orb of this step: the Exalted Orb for EXALT, otherwise the Vaal Orb |
 | Expected profit | Expected value - current value - cost. What you gain per monolith on average, if you did this many times |
 | Chance to profit | How often you end up with more than you started with, after the cost |
 | Average win | How much you gain on average, when you do profit |
@@ -88,7 +88,15 @@ For example, two Perfect essences worth 2 ex and 3 ex (5 ex in total), one corru
 
 Expected profit = 16.9 - 5 - 4 = **+7.9 ex**. Most of it comes from the 10% Upgrade, so you would usually lose a little and sometimes win big.
 
-When you can use Exalted Orbs, the same calculation is done for each option: corrupt now, exalt only, or exalt then corrupt. The advice is the first step of the most profitable option that passes your Risk settings.
+When you can use an Exalted Orb, exalting first is compared with corrupting right away. An extra essence can make the corruption worse, because an Upgrade may hit a new Greater instead of a Perfect, so exalting first is only better when it earns more than it takes off the corruption.
+
+| Advice | When |
+|---|---|
+| CORRUPT | Corrupting now is better, and passes your Risk settings |
+| EXALT | Exalting first is better, or corrupting now doesn't pass. The exalt must pay off by itself: the essence it adds is worth more than the orb, averaged over every Greater and Perfect essence with their chances |
+| SKIP | Neither is worth it |
+
+When corrupting now is better but doesn't pass, a line above the numbers says so, like "Corrupt is better, but +11.41 ex is under min 15", so you can still decide to do it. Everything is recalculated after each orb.
 
 See [CorruptionModel.cs](Corruption/CorruptionModel.cs) for detail
 
@@ -104,7 +112,7 @@ See [CorruptionModel.cs](Corruption/CorruptionModel.cs) for detail
 
 Maximum average loss is an average, so a single corruption can still lose more than that.
 
-These settings don't apply to using Exalted Orbs without corrupting after. That only needs an expected profit above 0.
+These settings don't apply to EXALT. After an EXALT the next advice can still be SKIP.
 
 ## Atlas passives
 

@@ -1,6 +1,3 @@
-using System.Collections.Generic;
-using System.Linq;
-
 namespace EssenceHelper;
 
 public enum CorruptionRisk
@@ -10,73 +7,62 @@ public enum CorruptionRisk
     LimitLoss,
 }
 
-/// <param name="Result">The chosen plan, or when nothing passes, the plan with the best expected profit.</param>
-/// <param name="Go">The plan passes; false means leave the monolith alone.</param>
-/// <param name="Reason">Why nothing passes, or the whole plan when its first step is all the headline shows.</param>
-public readonly record struct CorruptionDecision(CorruptionResult Result, bool Go, string Reason)
+/// <param name="Result">The advised step, or with SKIP, corrupting now.</param>
+/// <param name="Go">The step is worth it; false means leave the monolith alone.</param>
+/// <param name="Reason">Why corrupting now isn't advised although it is the better step, or with SKIP, isn't worth it.</param>
+/// <param name="ExaltFirst">Expected profit of exalting first (CorruptionModel.ProfitOfExaltingFirst); null when not an option.</param>
+public readonly record struct CorruptionDecision(CorruptionResult Result, bool Go, string Reason, double? ExaltFirst)
 {
-    /// <summary>
-    /// The next step only: "EXALT", "CORRUPT" or "SKIP". The monolith is read again after each Exalted Orb, so the rest of
-    /// the plan is decided then.
-    /// </summary>
-    public string Headline => Go ? CorruptionAdvice.PlanHeadline(Result.Plan) : "SKIP";
+    /// <summary>"EXALT", "CORRUPT" or "SKIP". The monolith is read and evaluated again after each orb.</summary>
+    public string Headline => !Go ? "SKIP" : Result.Step == CorruptionStep.Exalt ? "EXALT" : "CORRUPT";
 }
 
 public static class CorruptionAdvice
 {
-    /// <summary>
-    /// "EXALT - no Exalted Orb" or "CORRUPT - no Vaal Orb" when the inventory can't cover the whole plan; null when it can,
-    /// or can't be read.
-    /// </summary>
-    public static string MissingOrb(CorruptionPlan plan, int? exaltedOrbs, int? vaalOrbs)
+    /// <summary>"EXALT - no Exalted Orb" or "CORRUPT - no Vaal Orb"; null when the player has it, or it can't be read.</summary>
+    public static string MissingOrb(CorruptionStep step, int? exaltedOrbs, int? vaalOrbs) => step switch
     {
-        if (plan.Exalts > 0 && exaltedOrbs == 0)
-            return "EXALT - no Exalted Orb";
-        if (plan.Exalts > exaltedOrbs)
-            return $"EXALT x{plan.Exalts} - only {exaltedOrbs} Exalted Orb{(exaltedOrbs > 1 ? "s" : "")}";
-        return plan.Corrupt && vaalOrbs == 0 ? $"{plan.Text} - no Vaal Orb" : null;
-    }
-
-    /// <summary>The plan's first step: "EXALT" or "CORRUPT".</summary>
-    public static string PlanHeadline(CorruptionPlan plan) => plan.Exalts > 0 ? "EXALT" : "CORRUPT";
+        CorruptionStep.Exalt when exaltedOrbs == 0 => "EXALT - no Exalted Orb",
+        CorruptionStep.Corrupt when vaalOrbs == 0 => "CORRUPT - no Vaal Orb",
+        _ => null,
+    };
 
     /// <summary>
-    /// The plan with the best expected profit among those that pass. A plan that uses a Vaal Orb must pass the risk
-    /// settings; one that only applies Exalted Orbs must have an expected profit above 0.
+    /// CORRUPT when corrupting now is at least as good as exalting first and passes the risk settings. Otherwise EXALT when
+    /// the Exalted Orb pays off by itself, with the reason if corrupting was better but didn't pass. Otherwise SKIP.
     /// </summary>
-    public static CorruptionDecision Decide(IReadOnlyList<CorruptionResult> plans, CorruptionRisk risk, int minimumProfit,
-        int minimumWinChance, int maximumAverageLoss)
+    /// <param name="exalt">The Exalted Orb by itself; null when none can be used.</param>
+    /// <param name="exaltFirst">CorruptionModel.ProfitOfExaltingFirst; null when the Exalted Orb isn't an option.</param>
+    public static CorruptionDecision Decide(CorruptionResult corrupt, CorruptionResult exalt, double? exaltFirst,
+        CorruptionRisk risk, int minimumProfit, int minimumWinChance, int maximumAverageLoss)
     {
-        string RejectPlan(CorruptionResult plan) => plan.Plan.Corrupt
-            ? Reject(plan, risk, minimumProfit, minimumWinChance, maximumAverageLoss)
-            : plan.ExpectedProfit <= 0 ? "Expected profit is not above 0" : null;
+        var exaltPays = exalt is { ExpectedProfit: > 0 };
+        if (exaltPays && exaltFirst > corrupt.ExpectedProfit)
+            return new CorruptionDecision(exalt, true, null, exaltFirst);
 
-        var ordered = plans.OrderByDescending(p => p.ExpectedProfit).ToList();
-        foreach (var plan in ordered)
-        {
-            if (RejectPlan(plan) == null)
-                return new CorruptionDecision(plan, true, plan.Plan.Text != PlanHeadline(plan.Plan) ? $"Plan: {plan.Plan.Text}" : null);
-        }
-
-        var best = ordered[0];
-        var reason = RejectPlan(best);
-        return new CorruptionDecision(best, false, best.Plan.Exalts > 0 ? $"Best plan {best.Plan.Text}: {reason}" : reason);
+        var reason = Reject(corrupt, risk, minimumProfit, minimumWinChance, maximumAverageLoss);
+        if (reason == null)
+            return new CorruptionDecision(corrupt, true, null, exaltFirst);
+        return exaltPays
+            ? new CorruptionDecision(exalt, true, $"Corrupt is better, but {reason}", exaltFirst)
+            : new CorruptionDecision(corrupt, false, $"Corrupt: {reason}", exaltFirst);
     }
 
+    // Short: the summary box grows with a line wider than its table.
     private static string Reject(CorruptionResult result, CorruptionRisk risk, int minimumProfit, int minimumWinChance,
         int maximumAverageLoss)
     {
         if (result.ExpectedProfit <= 0)
-            return "Expected profit is not above 0";
+            return $"{Format.SignedExalted(result.ExpectedProfit)} is not above 0";
         if (result.ExpectedProfit < minimumProfit)
-            return $"Expected profit is under your minimum of {minimumProfit}";
+            return $"{Format.SignedExalted(result.ExpectedProfit)} is under min {minimumProfit}";
 
         return risk switch
         {
             CorruptionRisk.WinChance when result.WinChance * 100 < minimumWinChance =>
-                $"Chance to profit is under your minimum of {minimumWinChance}%",
+                $"win {Format.Percent(result.WinChance)} is under min {minimumWinChance}%",
             CorruptionRisk.LimitLoss when -result.AverageLoss > maximumAverageLoss =>
-                $"Average loss is over your maximum of {maximumAverageLoss}",
+                $"loss {Format.SignedExalted(result.AverageLoss)} is over max {maximumAverageLoss}",
             _ => null,
         };
     }
