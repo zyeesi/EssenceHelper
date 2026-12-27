@@ -15,6 +15,7 @@ internal sealed class AtlasPassivesMenu
 {
     private readonly GameController _game;
     private readonly CorruptionSettings _settings;
+    private readonly AtlasTree _tree;
     private readonly AtlasMasters _masters;
 
     // What the game gave Current, for the panel; the stats include the Atlas Masters ones.
@@ -25,6 +26,7 @@ internal sealed class AtlasPassivesMenu
     {
         _game = game;
         _settings = settings;
+        _tree = new AtlasTree(game);
         _masters = new AtlasMasters(game);
         settings.AtlasPassives.Panel.DrawDelegate = DrawPanel;
     }
@@ -43,7 +45,8 @@ internal sealed class AtlasPassivesMenu
         var areaLevel = _game?.Area?.CurrentArea?.RealLevel ?? 0;
         var areaName = _game?.Area?.CurrentArea?.Name;
         var biomeName = BiomeName(AtlasPassives.BiomeOf(mapStats));
-        if (_settings.ReadAtlasFromGame && _game?.IngameState?.ServerData?.AtlasStats is { Count: > 0 } stats)
+        _tree.Update();
+        if (_settings.ReadAtlasFromGame && _tree.Stats is { } stats)
         {
             _gameMasters = _masters.Active;
             _gameStats = Sum(stats, _gameMasters?.SelectMany(p => p.Stats) ?? ManualMasterStats(passives));
@@ -172,7 +175,7 @@ internal sealed class AtlasPassivesMenu
     private void DrawExtraCorruption(int total)
     {
         var energies = AtlasPassives.IntensifyingEnergies;
-        var hasEnergies = _game.IngameState?.ServerData?.AtlasPassiveSkillIds?.Any(id => id == energies.PassiveId) == true;
+        var hasEnergies = _tree.PassiveIds.Contains(energies.PassiveId);
         ReadOnlyRow(energies, hasEnergies);
 
         var science = AtlasPassives.DoryanisScience;
