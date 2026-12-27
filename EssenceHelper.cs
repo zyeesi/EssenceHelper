@@ -23,6 +23,8 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
     private CorruptionTracker _tracker;
     private ReleasedMonsters _released;
     private readonly EssenceActions _actions = new();
+    private readonly OverlayBlock _priceBlock = new();
+    private readonly OverlayBlock _hiddenBlock = new();
     private EssenceBridge _bridge;
     private OverlayRenderer _renderer;
     private bool _scanRequested;
@@ -43,9 +45,16 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         _released = new ReleasedMonsters(GameController, message => LogMessage($"{Name}: {message}"));
         var icons = new EssenceIcons(Path.Combine(ConfigDirectory, "Icons"),
             Path.GetFullPath(Path.Combine(DirectoryFullName, "..", "..", "Temp", "NinjaPricer", "poescoutdata")), Error);
-        _renderer = new OverlayRenderer(Graphics, Settings, icons);
-        _bridge = new EssenceBridge(_actions, _inventory, _prices, Settings, Latency);
+        _renderer = new OverlayRenderer(Graphics, Settings, icons, _priceBlock, _hiddenBlock);
+        _bridge = new EssenceBridge(_actions, _inventory, _prices, Settings, Latency, _priceBlock, _hiddenBlock);
         _bridge.Register(GameController.PluginBridge);
+
+        Settings.Price.PricesToggle.DrawDelegate = () => BlockableToggle.Draw("Display prices",
+            "Shows the price of every essence: on the label, in the hidden essences list and for released monsters",
+            Settings.Price.DisplayPrices, _priceBlock);
+        Settings.Display.HiddenEssencesToggle.DrawDelegate = () => BlockableToggle.Draw("Show hidden essences",
+            "The label lists 4 essences, then \"...and N other Essences\". This draws the other essences over that line",
+            Settings.Display.ShowHiddenEssences, _hiddenBlock);
 
         Settings.Debug.OpenLogFolder.OnPressed += () =>
         {
@@ -116,8 +125,10 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
     private MonolithView View(EssenceMonolith monolith, MonolithLabel label, AtlasSetup atlas)
     {
+        // Read once: the advice and what it is based on must be from the same moment.
         // Unreadable counts as corrupted: no advice is better than advice on a corrupted monolith.
-        var isCorrupted = monolith.IsCorrupted ?? true;
+        var corruptedState = monolith.IsCorrupted;
+        var isCorrupted = corruptedState ?? true;
         var shown = label.Lines.Select(l => Priced(l.Essence, l.Rect, !isCorrupted)).ToList();
 
         // Memory has the full list, in label order; the label shows at most 4 of them.
@@ -138,25 +149,24 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         }
 
         CorruptionDecision? corruption = null;
+        var recalculating = false;
         string[] unpriced = null;
         if (!isCorrupted && unreadHidden == 0 && essences.Length > 0 && CorruptionModel.IsSupported(essences))
         {
             unpriced = _advisor.Unpriced(essences);
             if (unpriced.Length == 0)
-                corruption = _advisor.Advise(essences, atlas, UsableExalts(monolith, atlas));
+                corruption = _advisor.Advise(essences, atlas, UsableExalts(monolith, atlas), out recalculating);
         }
-
-        var labelAgrees = EssenceBridge.LabelAgrees(monolith, label, fromMemory);
-
-        // Only a readable state counts here: a monolith whose state went away (released, unloaded) wasn't Vaaled.
-        if (Settings.Debug.WriteCorruptionLog && unreadHidden == 0 && monolith.IsCorrupted is { } vaaled)
-            _tracker.Track(monolith, essences, vaaled, labelAgrees, atlas);
 
         var view = new MonolithView(monolith.Id, label, shown, hidden, unreadHidden, isCorrupted, corruption, atlas,
             unpriced is { Length: > 0 } ? ["Can't advise, no price for:", .. unpriced] : _tracker.NoticeFor(monolith.Id), essences,
-            corruption is { Go: true } d ? CorruptionAdvice.MissingOrb(d.Result.Step, _inventory.ExaltedOrbs, _inventory.VaalOrbs) : null);
-        _bridge.Update(monolith, view, fromMemory, labelAgrees, unpriced,
-            !Settings.Debug.WriteCorruptionLog || _tracker.HasReading(monolith.Id, isCorrupted));
+            corruption is { Go: true } d ? CorruptionAdvice.MissingOrb(d.Result.Step, _inventory.ExaltedOrbs, _inventory.VaalOrbs) : null,
+            recalculating);
+        var settled = _bridge.Update(monolith, view, corruptedState, fromMemory, unpriced);
+
+        // Only a readable state counts here: a monolith whose state went away (released, unloaded) wasn't Vaaled.
+        if (Settings.Debug.WriteCorruptionLog && unreadHidden == 0 && corruptedState is { } vaaled)
+            _tracker.Track(monolith, essences, vaaled, settled, atlas);
         return view;
     }
 

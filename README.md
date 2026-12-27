@@ -20,9 +20,9 @@ Monster released:
 
 ## Features
 
-- **Prices** next to each essence, with the price after an upgrade if you want it.
+- **Prices** next to each essence, with the price after an upgrade if you want it. Turn off **Price > Display prices** to hide them everywhere.
 - **Hidden essences:** shows the ones the game hides behind "...and N other Essences".
-- **CORRUPT / EXALT / SKIP:** the most profitable next step, with its expected profit, chance to profit, and average win and loss.
+- **CORRUPT / EXALT / SKIP:** the most profitable next step, with its expected profit, chance to profit, and average win and loss. **Display > Show advice** and **Show corruption summary** turn these off.
 - **Released monster window:** the essences a released monster carries, until it dies.
 
 ## How the advice works
@@ -141,9 +141,13 @@ Other plugins, like an auto clicker, can ask what to do with a monolith over the
 
 | Method | Type | |
 |---|---|---|
-| `EssenceHelper.InterfaceVersion` | `Func<int>` | Currently 1. Goes up when something below changes |
-| `EssenceHelper.GetAction` | `Func<long, (string Action, string Reason)>` | What to do now with the monolith with this entity id (`LabelOnGround.ItemOnGround.Id`) |
-| `EssenceHelper.OrbClicked` | `Action<long, string>` | Call it right after you click an orb, with the entity id and the action you followed |
+| `EssenceHelper.InterfaceVersion` | `Func<int>` | Currently 2. Goes up when something below changes |
+| `EssenceHelper.GetAction` | `Func<long, (string Action, string Reason, double? ExpectedProfit)>` | What to do now with the monolith with this entity id (`LabelOnGround.ItemOnGround.Id`) |
+| `EssenceHelper.GetExpectedProfit` | `Func<long, double?>` | Only the expected profit of `GetAction` |
+| `EssenceHelper.GetEssences` | `Func<long, IReadOnlyList<string>>` | The names of all its essences, hidden ones included. Null if its label isn't on screen or some can't be read |
+| `EssenceHelper.OrbClicked` | `Func<long, string, int?, int?, int?, bool>` | Call it right after you click an orb. See [After a click](#after-a-click) |
+| `EssenceHelper.BlockPrices` | `Action<string, int?>` | Hides all prices for a while. See [Hiding parts of the overlay](#hiding-parts-of-the-overlay) |
+| `EssenceHelper.BlockHiddenEssences` | `Action<string, int?>` | The same for the hidden essences list |
 
 | Action | Do this |
 |---|---|
@@ -154,13 +158,40 @@ Other plugins, like an auto clicker, can ask what to do with a monolith over the
 | `Leave` | Don't click. There is no advice, or an orb is missing; the reason says which |
 | `NotSeen` | The monolith's label isn't on screen |
 
-An action is only given once the label, the game's essence list and the essence count agree. After `OrbClicked` it stays `Wait` until the game shows the orb's effect. If the essences changed with it, the next action follows at once; if they didn't, as when a Vaal Orb does nothing, it waits 1 second in case they are still on their way. An orb that did nothing within 0.5 seconds plus 3 times your latency (3 seconds at most) and is still in your inventory is advised again, up to 5 clicks.
+An action is only given once the label, the game's essence list and the essence count agree. While a price change is being calculated it is `Wait`; the overlay keeps showing the last result. After 5 seconds of `Wait` it becomes `Leave`.
+
+`ExpectedProfit` is the number the overlay shows, in Exalted Orbs:
+
+| Action | Expected profit |
+|---|---|
+| `Exalt`, `Corrupt` | Of that orb |
+| `Open`, because of SKIP | Of the Vaal Orb that isn't worth it |
+| `Leave`, because an orb is missing | Of the orb that is missing |
+| Anything else | Null |
+
+### After a click
+
+`OrbClicked` takes the entity id, the action you followed, and three options. Pass null for the default.
+
+| Option | Default | Meaning |
+|---|---|---|
+| Click timeout | 80 ms | How long an orb may take to show its effect, plus 3 times your latency |
+| Give up | 5000 ms | How long to `Wait` after this click before it becomes `Leave`. Also the longest click timeout, and the one used when the latency can't be read |
+| Failed clicks | 10 | After this many clicks in a row without effect, the action is `Leave` |
+
+It returns at once: true when the click is noted, false when that orb isn't the current advice for the monolith. It doesn't tell whether the orb worked; `GetAction` does. The action is `Wait` until the game shows the orb's effect. If the essences changed with it, the next action follows at once; if they didn't, as when a Vaal Orb does nothing, it waits 1 second in case they are still on their way. An orb that did nothing within the click timeout and is still in your inventory is advised again.
+
+### Hiding parts of the overlay
+
+A plugin that draws its own prices can hide the ones here. Pass its name, which is shown next to the locked setting, and how many milliseconds to hide them; null is 2000. Repeat the call to keep them hidden, so that they come back by themselves when your plugin stops. 0 ends it at once. The player's settings don't change.
+
+### Settings and threads
 
 Actions follow your settings: with **Corrupt only** there is never an `Exalt`. When the advice needs an orb you don't have, the action is `Leave` and the reason (also shown on the monolith) is "EXALT - no Exalted Orb" or "CORRUPT - no Vaal Orb". The first only happens with **Suggest Exalted Orbs without having any** on; with it off and no Exalted Orb, the advice is for corrupting only. The methods can be called from any thread. Fetch them again for each use, so a reloaded EssenceHelper is picked up.
 
 ```csharp
-var getAction = GameController.PluginBridge.GetMethod<Func<long, (string Action, string Reason)>>("EssenceHelper.GetAction");
-var (action, reason) = getAction?.Invoke(label.ItemOnGround.Id) ?? ("Leave", "EssenceHelper isn't loaded");
+var getAction = GameController.PluginBridge.GetMethod<Func<long, (string Action, string Reason, double? ExpectedProfit)>>("EssenceHelper.GetAction");
+var (action, reason, profit) = getAction?.Invoke(label.ItemOnGround.Id) ?? ("Leave", "EssenceHelper isn't loaded", null);
 ```
 
 ## Debug

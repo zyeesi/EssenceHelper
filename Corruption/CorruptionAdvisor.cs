@@ -54,8 +54,10 @@ internal sealed class CorruptionAdvisor(NinjaPrices prices, EssenceHelperSetting
 
     /// <summary>The advice for these essences; null without prices, and until the first evaluation is done.</summary>
     /// <param name="exalts">How many Exalted Orbs can still be used.</param>
-    public CorruptionDecision? Advise(IReadOnlyList<Essence> essences, AtlasSetup atlas, int exalts)
+    /// <param name="outdated">A price changed since, and the result with the new prices isn't ready.</param>
+    public CorruptionDecision? Advise(IReadOnlyList<Essence> essences, AtlasSetup atlas, int exalts, out bool outdated)
     {
+        outdated = false;
         if (!prices.Available)
             return null;
 
@@ -88,6 +90,7 @@ internal sealed class CorruptionAdvisor(NinjaPrices prices, EssenceHelperSetting
         if (entry.Done is not { } done)
             return null;
 
+        outdated = !ReferenceEquals(done.Prices, entry.Prices);
         var decision = Decide(done);
         if (settings.Debug.WriteLog)
             LogCalculation(key, essences, atlas, done.Prices, decision, done.Corrupt);

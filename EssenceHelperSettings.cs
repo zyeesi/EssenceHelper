@@ -9,6 +9,29 @@ namespace EssenceHelper;
 [Submenu]
 public class DisplaySettings
 {
+    [Menu("Show advice", "Shows EXALT, CORRUPT or SKIP on the monolith")]
+    public ToggleNode ShowAdvice { get; set; } = new ToggleNode(true);
+
+    [Menu("Show corruption summary")]
+    public ToggleNode ShowCorruptionSummary { get; set; } = new ToggleNode(true);
+
+    [Menu("Show released monster essences",
+        "When you release a monolith's monster, shows its name and its essences with their prices at the top of the " +
+        "screen, until it dies or you leave the area.")]
+    public ToggleNode ShowReleasedEssences { get; set; } = new ToggleNode(true);
+
+    /// <summary>Draws ShowHiddenEssences, which another plugin can block.</summary>
+    [Menu("")]
+    [JsonIgnore]
+    public CustomNode HiddenEssencesToggle { get; set; } = new CustomNode();
+
+    [IgnoreMenu]
+    public ToggleNode ShowHiddenEssences { get; set; } = new ToggleNode(true);
+
+    [Menu("Hidden essences background opacity", "0 = see-through, 255 = solid")]
+    [ConditionalDisplay(nameof(ShowHiddenEssences))]
+    public RangeNode<int> HiddenEssencesOpacity { get; set; } = new RangeNode<int>(245, 0, 255);
+
     [Menu(null, "Draw over the open left/right panels instead of stopping at their edge")]
     public ToggleNode DisableDrawRegionLimiting { get; set; } = new ToggleNode(false);
 
@@ -17,19 +40,6 @@ public class DisplaySettings
 
     [Menu(null, "Keep drawing while a large panel is open")]
     public ToggleNode IgnoreLargePanels { get; set; } = new ToggleNode(false);
-
-    [Menu("Show hidden essences",
-        "The label lists 4 essences, then \"...and N other Essences\". This draws the other essences over that line, with their prices")]
-    public ToggleNode ShowHiddenEssences { get; set; } = new ToggleNode(true);
-
-    [Menu("Hidden essences background opacity", "0 = see-through, 255 = solid")]
-    [ConditionalDisplay(nameof(ShowHiddenEssences))]
-    public RangeNode<int> HiddenEssencesOpacity { get; set; } = new RangeNode<int>(245, 0, 255);
-
-    [Menu("Show released monster essences",
-        "When you release a monolith's monster, shows its name and its essences with their prices at the top of the " +
-        "screen, until it dies or you leave the area.")]
-    public ToggleNode ShowReleasedEssences { get; set; } = new ToggleNode(true);
 
     [Menu("Price text color")]
     public ColorNode PriceTextColor { get; set; } = Color.FromArgb(216, 216, 216);
@@ -141,9 +151,6 @@ public class CorruptionSettings
     [ConditionalDisplay(nameof(SuggestsExalts))]
     public ToggleNode AlwaysSuggestExalts { get; set; } = new ToggleNode(false);
 
-    [Menu("Show corruption summary")]
-    public ToggleNode ShowCorruptionSummary { get; set; } = new ToggleNode(true);
-
     [Menu("Risk", "Expected value: corrupt when the expected profit reaches Minimum profit.\n" +
                   "Win chance: the same, and the chance to profit must reach Minimum win chance.\n" +
                   "Limit loss: the same, and the average loss must stay under Maximum average loss.")]
@@ -195,6 +202,14 @@ public class CorruptionSettings
 [Submenu]
 public class PriceSettings
 {
+    /// <summary>Draws DisplayPrices, which another plugin can block. For menu display only</summary>
+    [Menu("")]
+    [JsonIgnore]
+    public CustomNode PricesToggle { get; set; } = new CustomNode();
+
+    [IgnoreMenu]
+    public ToggleNode DisplayPrices { get; set; } = new ToggleNode(true);
+
     [Menu("Display upgrade price", "Greater essences: Greater price -> Perfect price")]
     public ToggleNode DisplayUpgradePrice { get; set; } = new ToggleNode(true);
 

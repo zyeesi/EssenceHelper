@@ -9,7 +9,8 @@ using Vector2 = System.Numerics.Vector2;
 namespace EssenceHelper;
 
 /// <summary>Draws the monolith prices, the corruption advice and the released monster window.</summary>
-internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings settings, EssenceIcons icons)
+internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings settings, EssenceIcons icons, OverlayBlock priceBlock,
+    OverlayBlock hiddenBlock)
 {
     // Text stays at scale 1 except the headline: MeasureText is off for scaled text, so anything laid out next to other
     // text (names, icons, prices) must use scale 1.
@@ -30,21 +31,26 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
     // The label's essence text colour, if it can't be read from the label.
     private static readonly Color DefaultNameColor = Color.FromArgb(255, 136, 136, 255);
 
+    // Read once per frame, so that one frame doesn't mix both.
+    private bool _showPrices;
+
     private DisplaySettings Display => settings.Display;
 
     public void Draw(IReadOnlyList<MonolithView> monoliths, IReadOnlyList<ReleasedMonsterView> released, RectangleF region)
     {
+        _showPrices = priceBlock.Shows(settings.Price.DisplayPrices);
+        var showHidden = hiddenBlock.Shows(Display.ShowHiddenEssences);
         foreach (var monolith in monoliths)
         {
             foreach (var essence in monolith.Essences)
                 DrawPrice(essence, region);
-            if (Display.ShowHiddenEssences)
+            if (showHidden)
                 DrawHidden(monolith, region);
 
             if (monolith.Corruption is { } decision)
             {
                 DrawAdvice(monolith, decision, region);
-                if (settings.Corruption.ShowCorruptionSummary)
+                if (Display.ShowCorruptionSummary)
                     DrawBreakdown(monolith, decision, region);
             }
             else if (monolith.UnreadHidden > 0 && !monolith.IsCorrupted)
@@ -58,7 +64,7 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
     }
 
     // One box per released monster, side by side at the top centre of the screen: the monster's name, then one row per
-    // essence with its name, icon and price.
+    // essence with its name, icon and, unless prices are off, its price.
     private void DrawReleased(IReadOnlyList<ReleasedMonsterView> released, RectangleF region)
     {
         using (graphics.SetTextScale(TextScale))
@@ -68,14 +74,14 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
                 var title = graphics.MeasureText(monster.Name);
                 var rows = monster.Essences
                     .Select(e => (Essence: e, Name: graphics.MeasureText(e.Name), PriceText: Format.Price(e.Price),
-                        Price: graphics.MeasureText(Format.Price(e.Price))))
+                        Price: _showPrices ? graphics.MeasureText(Format.Price(e.Price)) : Vector2.Zero))
                     .ToList();
                 var textHeight = rows.Count > 0 ? rows.Max(r => r.Name.Y) : title.Y;
                 var rowHeight = textHeight * 1.4f;
                 var iconSize = rowHeight * IconRowFraction;
                 var nameWidth = rows.Count > 0 ? rows.Max(r => r.Name.X) : 0;
                 var priceWidth = rows.Count > 0 ? rows.Max(r => r.Price.X) : 0;
-                var width = Math.Max(title.X, nameWidth + IconGap + iconSize + IconGap + priceWidth) + PanelPadding * 2;
+                var width = Math.Max(title.X, nameWidth + IconGap + iconSize + (_showPrices ? IconGap + priceWidth : 0)) + PanelPadding * 2;
                 var height = PanelPadding * 2 + title.Y + LineGap + rowHeight * rows.Count;
                 return (Monster: monster, Title: title, Rows: rows, RowHeight: rowHeight, IconSize: iconSize, NameWidth: nameWidth,
                     Size: new Vector2(width, height));
@@ -105,8 +111,9 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
                     if (icons.Texture(graphics, row.Essence.Name) is { } texture)
                         graphics.DrawImage(texture, new RectangleF(iconLeft, centerY - l.IconSize / 2, l.IconSize, l.IconSize));
 
-                    graphics.DrawText(row.PriceText, new Vector2(iconLeft + l.IconSize + IconGap, centerY - row.Price.Y / 2),
-                        PriceColor(row.Essence.Price));
+                    if (_showPrices)
+                        graphics.DrawText(row.PriceText, new Vector2(iconLeft + l.IconSize + IconGap, centerY - row.Price.Y / 2),
+                            PriceColor(row.Essence.Price));
                     y += l.RowHeight;
                 }
             }
@@ -135,9 +142,12 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
         }
     }
 
-    // "price -> upgrade price" just right of the essence's line.
+    // "price -> upgrade price" just right of the essence's line, unless prices are off.
     private void DrawPrice(PricedEssence essence, RectangleF region)
     {
+        if (!_showPrices)
+            return;
+
         var priceText = Format.Price(essence.Price);
         var upgradeText = essence.UpgradePrice is { } up ? $" -> {Format.Number(up, 2)}"
             : essence.UpgradeRange is { } range ? $" -> ({Format.Number(range.Min, 2)}-{Format.Number(range.Max, 2)})"
@@ -213,11 +223,15 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
             DrawPrice(essence with { Rect = rowLine }, region);
     }
 
-    // The advised step (or SKIP) over the monolith's name bar; instead of it, the warning when the Atlas passives weren't all read.
+    // The advised step (or SKIP) over the monolith's name bar, unless advice is off; instead of it, the warning when the
+    // Atlas passives weren't all read.
     private void DrawAdvice(MonolithView monolith, CorruptionDecision decision, RectangleF region)
     {
         var warning = settings.Corruption.WarnAtlasNotRead && monolith.Atlas.NotFound ? "Open Atlas and Master panels" : null;
-        var headline = warning ?? monolith.MissingOrb ?? decision.Headline;
+        var headline = warning ?? (Display.ShowAdvice ? monolith.MissingOrb ?? decision.Headline : null);
+        if (headline == null)
+            return;
+
         using (graphics.SetTextScale(warning != null ? TextScale : HeadlineTextScale))
         {
             var size = graphics.MeasureText(headline);

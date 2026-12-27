@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace EssenceHelper;
 
@@ -15,7 +16,7 @@ internal static class EssenceAction
     /// <summary>Nothing left to use on it: release the monster.</summary>
     public const string Open = "Open";
 
-    /// <summary>Don't click yet; ask again next frame. Never lasts longer than EssenceActions.GiveUpMs.</summary>
+    /// <summary>Don't click yet; ask again next frame. Turns into Leave after the give-up time.</summary>
     public const string Wait = "Wait";
 
     /// <summary>Don't click at all: there is no safe advice, and the reason says what the player can do.</summary>
@@ -24,6 +25,9 @@ internal static class EssenceAction
     /// <summary>No monolith with this id has its label on screen.</summary>
     public const string NotSeen = "NotSeen";
 }
+
+/// <param name="ExpectedProfit">In exalts, of the orb the advice is about; null when there is none, or it may be out of date.</param>
+internal readonly record struct EssenceAdvice(string Action, string Reason, double? ExpectedProfit = null);
 
 /// <summary>Everything about a monolith that an orb changes. Two equal readings mean nothing happened in between.</summary>
 /// <param name="ExaltedCount">Null when it can't be read; no Exalted Orb is advised then.</param>
@@ -43,24 +47,27 @@ internal readonly record struct OrbCounts(int? Exalted, int? Vaal)
 /// <summary>
 /// Turns the advice into something that is safe to click. An action is only given once the monolith's reading is complete
 /// (see HoldMs for when it also has to hold), and after a reported orb click only once the game shows that orb's effect, or
-/// shows that the click missed. The before / after log gets its readings too.
+/// shows that the click missed.
 ///
 /// Updated by the plugin's tick and read by other plugins from their own threads.
 /// </summary>
 internal sealed class EssenceActions
 {
+    // What OrbClicked uses for the options the other plugin leaves out.
+
     /// <summary>
-    /// A clicked orb that changed nothing after this long, and is still in the inventory, wasn't used: a fixed part, plus
-    /// a few round trips to the server. The longest is also used when the latency can't be read.
+    /// A clicked orb that changed nothing after this long plus a few round trips to the server, and is still in the
+    /// inventory, wasn't used.
     /// </summary>
-    public const long ClickTimeoutMs = 500;
-    public const long LongestClickTimeoutMs = 3000;
+    public const int DefaultClickTimeoutMs = 80;
+
+    /// <summary>Waiting longer than this becomes Leave. Also the most a click can take, and what it gets when the latency can't be read.</summary>
+    public const int DefaultGiveUpMs = 5000;
+
+    /// <summary>This many clicks without effect in a row become Leave.</summary>
+    public const int DefaultMaxFailedClicks = 10;
+
     private const int ClickTimeoutRoundTrips = 3;
-
-    /// <summary>Waiting longer than this becomes Leave.</summary>
-    public const long GiveUpMs = 8000;
-
-    public const int MaxFailedClicks = 5;
 
     // Without an update for this long the plugin is off, or the label was off screen.
     private const long StaleMs = 1000;
@@ -73,11 +80,14 @@ internal sealed class EssenceActions
         public MonolithReading? Settled;
         public long ReadingSince;
         public long WaitingSince;
+        public long GiveUpMs = DefaultGiveUpMs;
         public long UpdatedAt;
         public OrbCounts Orbs;
         public Click Pending;
         public int FailedClicks;
-        public (string Action, string Reason) Result;
+        public int MaxFailedClicks = DefaultMaxFailedClicks;
+        public Essence[] Essences;
+        public EssenceAdvice Result;
     }
 
     private readonly object _lock = new();
@@ -104,9 +114,10 @@ internal sealed class EssenceActions
             _entries.Remove(id);
     }
 
+    /// <param name="essences">Every essence on it; null when some of them can't be read.</param>
     /// <param name="next">The next step if this reading can be trusted.</param>
-    /// <param name="logged">The before / after log has what it needs from this reading.</param>
-    public void Update(long id, MonolithReading reading, OrbCounts orbs, (string Action, string Reason) next, bool logged, long now)
+    /// <returns>The reading can be trusted: it is complete, and no change is still on its way.</returns>
+    public bool Update(long id, MonolithReading reading, OrbCounts orbs, Essence[] essences, EssenceAdvice next, long now)
     {
         lock (_lock)
         {
@@ -120,17 +131,33 @@ internal sealed class EssenceActions
                 e.ReadingSince = now;
             e.Reading = reading;
             e.Orbs = orbs;
+            e.Essences = essences;
 
-            var result = Resolve(e, next, logged, now);
+            var unsettled = Unsettled(e, now);
+            if (unsettled == null)
+                e.Settled = reading;
+
+            var result = unsettled is { } reason ? new EssenceAdvice(EssenceAction.Wait, reason)
+                : e.FailedClicks >= e.MaxFailedClicks && next.Action is EssenceAction.Exalt or EssenceAction.Corrupt
+                    ? new EssenceAdvice(EssenceAction.Leave, $"{next.Action} clicked {e.FailedClicks} times without effect")
+                    : next;
             if (result.Action != EssenceAction.Wait)
+            {
                 e.WaitingSince = now;
-            else if (now - e.WaitingSince >= GiveUpMs)
-                result = (EssenceAction.Leave, result.Reason);
+                e.GiveUpMs = DefaultGiveUpMs;
+            }
+            else if (now - e.WaitingSince >= e.GiveUpMs)
+            {
+                result = new EssenceAdvice(EssenceAction.Leave, result.Reason);
+            }
+
             e.Result = result;
+            return unsettled == null;
         }
     }
 
-    private static (string Action, string Reason) Resolve(Entry e, (string Action, string Reason) next, bool logged, long now)
+    // Why the reading can't be trusted yet; null when it can.
+    private static string Unsettled(Entry e, long now)
     {
         if (e.Pending is { } click)
         {
@@ -142,7 +169,7 @@ internal sealed class EssenceActions
             else if (now - click.At < click.TimeoutMs || e.Orbs.Of(click.Action) is not { } left || left < click.Orbs)
             {
                 // Still in time, or the orb is gone (or may be): clicking again could use a second one.
-                return (EssenceAction.Wait, $"{click.Action} clicked, no change on the monolith yet");
+                return $"{click.Action} clicked, no change on the monolith yet";
             }
             else
             {
@@ -152,13 +179,8 @@ internal sealed class EssenceActions
         }
 
         if (!e.Reading.IsComplete)
-            return (EssenceAction.Wait, "The label and the game's essence list don't agree yet");
-        if (now - e.ReadingSince < HoldMs(e.Settled, e.Reading) || !logged)
-            return (EssenceAction.Wait, "The essences just changed");
-        e.Settled = e.Reading;
-        if (e.FailedClicks >= MaxFailedClicks && next.Action is EssenceAction.Exalt or EssenceAction.Corrupt)
-            return (EssenceAction.Leave, $"{next.Action} clicked {e.FailedClicks} times without effect");
-        return next;
+            return "The label and the game's essence list don't agree yet";
+        return now - e.ReadingSince < HoldMs(e.Settled, e.Reading) ? "The essences just changed" : null;
     }
 
     /// <summary>
@@ -181,37 +203,53 @@ internal sealed class EssenceActions
         : reading.IsCorrupted == true;
 
     /// <summary>What to do with the monolith now, and why.</summary>
-    public (string Action, string Reason) Get(long id, long now)
+    public EssenceAdvice Get(long id, long now)
     {
         lock (_lock)
         {
             if (_tickedAt is not { } ticked || now - ticked > StaleMs)
-                return (EssenceAction.Leave, "EssenceHelper isn't running");
-            return _entries.TryGetValue(id, out var e) && now - e.UpdatedAt <= StaleMs
-                ? e.Result
-                : (EssenceAction.NotSeen, "Its label isn't on screen");
+                return new EssenceAdvice(EssenceAction.Leave, "EssenceHelper isn't running");
+            return Current(id, now)?.Result ?? new EssenceAdvice(EssenceAction.NotSeen, "Its label isn't on screen");
         }
     }
 
+    /// <summary>The names of every essence on the monolith; null when it isn't on screen, or some of them can't be read.</summary>
+    public IReadOnlyList<string> EssenceNames(long id, long now)
+    {
+        lock (_lock)
+            return Current(id, now)?.Essences?.Select(e => e.BaseName).ToArray();
+    }
+
+    private Entry Current(long id, long now)
+        => _entries.TryGetValue(id, out var e) && now - e.UpdatedAt <= StaleMs ? e : null;
+
     /// <summary>Another plugin clicked an orb on the monolith: the action is Wait from here on, until the game shows it.</summary>
     /// <param name="latencyMs">The round trip to the server; null when it can't be read.</param>
-    public void OrbClicked(long id, string action, int? latencyMs, long now)
+    /// <param name="clickTimeoutMs">See DefaultClickTimeoutMs; null for the default, as for the others.</param>
+    /// <returns>
+    /// The click is noted. This says nothing about whether the orb worked. False when that orb isn't the current advice for
+    /// the monolith (any more).
+    /// </returns>
+    public bool OrbClicked(long id, string action, int? latencyMs, long now, int? clickTimeoutMs = null, int? giveUpMs = null,
+        int? maxFailedClicks = null)
     {
         if (action is not (EssenceAction.Exalt or EssenceAction.Corrupt))
-            return;
+            return false;
 
         lock (_lock)
         {
-            // Orbs are only advised on a steady reading, so an action that is gone means the orb already took effect.
             if (!_entries.TryGetValue(id, out var e) || e.Result.Action != action)
-                return;
+                return false;
 
+            e.GiveUpMs = Math.Max(0, giveUpMs ?? DefaultGiveUpMs);
+            e.MaxFailedClicks = Math.Max(1, maxFailedClicks ?? DefaultMaxFailedClicks);
             var timeout = latencyMs is > 0 and var latency
-                ? Math.Min(ClickTimeoutMs + ClickTimeoutRoundTrips * (long)latency, LongestClickTimeoutMs)
-                : LongestClickTimeoutMs;
+                ? Math.Min(Math.Max(0, clickTimeoutMs ?? DefaultClickTimeoutMs) + ClickTimeoutRoundTrips * (long)latency, e.GiveUpMs)
+                : e.GiveUpMs;
             e.Pending = new Click(action, e.Reading.ExaltedCount, e.Orbs.Of(action), now, timeout);
             e.WaitingSince = now;
-            e.Result = (EssenceAction.Wait, $"{action} clicked");
+            e.Result = new EssenceAdvice(EssenceAction.Wait, $"{action} clicked");
+            return true;
         }
     }
 }

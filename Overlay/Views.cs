@@ -40,6 +40,7 @@ internal sealed record PricedEssence(Essence Essence, RectangleF Rect, double? P
 /// <param name="Notice">Lines to show above the monolith instead of advice, if any.</param>
 /// <param name="AllEssences">Every essence the monolith holds, as the advice used them.</param>
 /// <param name="MissingOrb">The advice with the orb the player lacks for it, or null when nothing is missing.</param>
+/// <param name="Recalculating">Corruption is from before a price change, and the new result isn't ready yet.</param>
 internal sealed record MonolithView(
     long Id,
     MonolithLabel Label,
@@ -51,7 +52,8 @@ internal sealed record MonolithView(
     AtlasSetup Atlas,
     string[] Notice,
     Essence[] AllEssences,
-    string MissingOrb)
+    string MissingOrb,
+    bool Recalculating)
 {
     public RectangleF TitleRect => Label.TitleRect;
 

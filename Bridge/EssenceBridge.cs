@@ -9,33 +9,45 @@ namespace EssenceHelper;
 /// The PluginBridge methods other plugins use to act on the advice. See "For plugin developers" in the README.
 /// </summary>
 internal sealed class EssenceBridge(EssenceActions actions, PlayerInventory inventory, NinjaPrices prices, EssenceHelperSettings settings,
-    Func<int?> latency)
+    Func<int?> latency, OverlayBlock priceBlock, OverlayBlock hiddenBlock)
 {
     /// <summary>Goes up when a method or the meaning of an action changes.</summary>
-    public const int InterfaceVersion = 1;
+    public const int InterfaceVersion = 2;
 
     public void Register(PluginBridge bridge)
     {
         bridge.SaveMethod("EssenceHelper.InterfaceVersion", () => InterfaceVersion);
-        bridge.SaveMethod("EssenceHelper.GetAction", (long id) => actions.Get(id, Environment.TickCount64));
-        bridge.SaveMethod("EssenceHelper.OrbClicked", (long id, string action) => actions.OrbClicked(id, action, latency(), Environment.TickCount64));
+        bridge.SaveMethod("EssenceHelper.GetAction", (long id) =>
+        {
+            var advice = actions.Get(id, Environment.TickCount64);
+            return (advice.Action, advice.Reason, advice.ExpectedProfit);
+        });
+        bridge.SaveMethod("EssenceHelper.GetExpectedProfit", (long id) => actions.Get(id, Environment.TickCount64).ExpectedProfit);
+        bridge.SaveMethod("EssenceHelper.GetEssences", (long id) => actions.EssenceNames(id, Environment.TickCount64));
+        bridge.SaveMethod("EssenceHelper.OrbClicked", (long id, string action, int? clickTimeoutMs, int? giveUpMs, int? maxFailedClicks) =>
+            actions.OrbClicked(id, action, latency(), Environment.TickCount64, clickTimeoutMs, giveUpMs, maxFailedClicks));
+        bridge.SaveMethod("EssenceHelper.BlockPrices", (string plugin, int? holdMs) =>
+            priceBlock.Request(plugin, holdMs, Environment.TickCount64));
+        bridge.SaveMethod("EssenceHelper.BlockHiddenEssences", (string plugin, int? holdMs) =>
+            hiddenBlock.Request(plugin, holdMs, Environment.TickCount64));
     }
 
+    /// <param name="isCorrupted">Null when it can't be read.</param>
     /// <param name="fromMemory">The monolith's essences from memory; null if they can't be read.</param>
-    /// <param name="labelAgrees">See LabelAgrees.</param>
     /// <param name="unpriced">What the advice has no price for; null when it wasn't asked for.</param>
-    /// <param name="logged">The before / after log has what it needs from this reading.</param>
-    public void Update(EssenceMonolith monolith, MonolithView view, Essence[] fromMemory, bool labelAgrees,
-        IReadOnlyCollection<string> unpriced, bool logged)
+    /// <returns>This reading of the monolith can be trusted; see EssenceActions.Update.</returns>
+    public bool Update(EssenceMonolith monolith, MonolithView view, bool? isCorrupted, Essence[] fromMemory,
+        IReadOnlyCollection<string> unpriced)
     {
-        var reading = new MonolithReading(monolith.IsCorrupted, monolith.ExaltedCount,
-            fromMemory == null ? null : string.Join("|", fromMemory.AsEnumerable()), labelAgrees);
+        var reading = new MonolithReading(isCorrupted, monolith.ExaltedCount,
+            fromMemory == null ? null : string.Join("|", fromMemory.AsEnumerable()), LabelAgrees(monolith, view.Label, fromMemory));
         var orbs = new OrbCounts(inventory.ExaltedOrbs, inventory.VaalOrbs);
-        actions.Update(monolith.Id, reading, orbs, NextStep(view, unpriced, orbs), logged, Environment.TickCount64);
+        return actions.Update(monolith.Id, reading, orbs, view.UnreadHidden == 0 ? view.AllEssences : null,
+            NextStep(view, unpriced, orbs), Environment.TickCount64);
     }
 
     /// <summary>The label shows the essences from memory, and num_essences, if readable, counts them.</summary>
-    public static bool LabelAgrees(EssenceMonolith monolith, MonolithLabel label, Essence[] fromMemory)
+    private static bool LabelAgrees(EssenceMonolith monolith, MonolithLabel label, Essence[] fromMemory)
     {
         // The label shows its first essences and counts the rest; num_essences counts them all.
         var rest = fromMemory?.ToList();
@@ -46,28 +58,32 @@ internal sealed class EssenceBridge(EssenceActions actions, PlayerInventory inve
     }
 
     // The overlay's advice as an action. What it can't advise on, or lacks an orb for, is left to the player, not opened:
-    // that would throw away what an orb could have made of it.
-    private (string Action, string Reason) NextStep(MonolithView view, IReadOnlyCollection<string> unpriced, OrbCounts orbs)
+    // that would throw away what an orb could have made of it. The expected profit is the one the overlay shows: with SKIP,
+    // that of the Vaal Orb it advises against.
+    private EssenceAdvice NextStep(MonolithView view, IReadOnlyCollection<string> unpriced, OrbCounts orbs)
     {
         if (view.IsCorrupted)
-            return (EssenceAction.Open, "Corrupted");
+            return new(EssenceAction.Open, "Corrupted");
         if (!CorruptionModel.IsSupported(view.AllEssences))
-            return (EssenceAction.Open, "Lesser and normal essences aren't worth an orb");
+            return new(EssenceAction.Open, "Lesser and normal essences aren't worth an orb");
         if (settings.Corruption.WarnAtlasNotRead && view.Atlas.NotFound)
-            return (EssenceAction.Leave, "Open Atlas and Master panels");
+            return new(EssenceAction.Leave, "Open Atlas and Master panels");
         if (!prices.Available)
-            return (EssenceAction.Leave, "NinjaPricer isn't running");
+            return new(EssenceAction.Leave, "NinjaPricer isn't running");
         if (unpriced is { Count: > 0 })
-            return (EssenceAction.Leave, $"No price for {string.Join(", ", unpriced)}");
+            return new(EssenceAction.Leave, $"No price for {string.Join(", ", unpriced)}");
         if (orbs.Exalted == null || orbs.Vaal == null)
-            return (EssenceAction.Wait, "Can't read the inventory");
+            return new(EssenceAction.Wait, "Can't read the inventory");
         if (view.Corruption is not { } decision)
-            return (EssenceAction.Wait, "Calculating");
-        if (!decision.Go)
-            return (EssenceAction.Open, decision.Reason);
+            return new(EssenceAction.Wait, "Calculating");
+        if (view.Recalculating)
+            return new(EssenceAction.Wait, "Calculating with new prices");
 
+        var profit = decision.Result.ExpectedProfit;
+        if (!decision.Go)
+            return new(EssenceAction.Open, decision.Reason, profit);
         if (view.MissingOrb != null)
-            return (EssenceAction.Leave, view.MissingOrb);
-        return (decision.Result.Step == CorruptionStep.Exalt ? EssenceAction.Exalt : EssenceAction.Corrupt, decision.Headline);
+            return new(EssenceAction.Leave, view.MissingOrb, profit);
+        return new(decision.Result.Step == CorruptionStep.Exalt ? EssenceAction.Exalt : EssenceAction.Corrupt, decision.Headline, profit);
     }
 }
