@@ -6,6 +6,13 @@ using Entity = ExileCore2.PoEMemory.MemoryObjects.Entity;
 
 namespace EssenceHelper;
 
+/// <summary>The monolith's StateMachine states, all from one read; null for one that can't be read.</summary>
+internal readonly record struct MonolithStates(bool? IsCorrupted, long? ExaltedCount, long? NumEssences)
+{
+    /// <summary>Exalted Orbs it can still take, given the Atlas limit. An unreadable count leaves none.</summary>
+    public int ExaltsLeft(int limit) => Math.Max(0, limit - (int)(ExaltedCount ?? limit));
+}
+
 /// <summary>
 /// An essence monolith in the world: its StateMachine states, its essence list and its sealed monster, read from the game.
 /// Every read returns null (or 0 for the monster id) when the game can't be read right now.
@@ -25,26 +32,35 @@ internal sealed class EssenceMonolith(Entity entity, GameController game)
 
     public static bool Is(Entity entity) => entity?.Path?.StartsWith(Path, StringComparison.Ordinal) == true;
 
-    public long? State(string name)
+    /// <summary>Reads the states from the game, each time it is called.</summary>
+    public MonolithStates ReadStates()
     {
+        long? corrupted = null, exalted = null, essences = null;
         try
         {
-            return Entity.GetComponent<StateMachine>()?.States?.FirstOrDefault(s => s?.Name == name)?.Value;
+            foreach (var state in Entity.GetComponent<StateMachine>()?.States ?? [])
+            {
+                switch (state?.Name)
+                {
+                    case IsCorruptedState:
+                        corrupted ??= state.Value;
+                        break;
+                    case ExaltedCountState:
+                        exalted ??= state.Value;
+                        break;
+                    case NumEssencesState:
+                        essences ??= state.Value;
+                        break;
+                }
+            }
         }
         catch
         {
-            return null;
+            // What was read before it failed still counts.
         }
+
+        return new MonolithStates(corrupted is { } v ? v != 0 : null, exalted, essences);
     }
-
-    public bool? IsCorrupted => State(IsCorruptedState) is { } v ? v != 0 : null;
-
-    public long? ExaltedCount => State(ExaltedCountState);
-
-    public long? NumEssences => State(NumEssencesState);
-
-    /// <summary>Exalted Orbs it can still take, given the Atlas limit. An unreadable count leaves none.</summary>
-    public int ExaltsLeft(int limit) => Math.Max(0, limit - (int)(ExaltedCount ?? limit));
 
     public Monolith Component
     {

@@ -12,7 +12,8 @@ namespace EssenceHelper;
 /// </summary>
 internal sealed class AtlasTree(GameController game)
 {
-    private string _character;
+    /// <summary>The name of the character the tree belongs to.</summary>
+    public string Character { get; private set; }
 
     /// <summary>The Atlas stats all allocated passives add up to; null until they are first read.</summary>
     public IReadOnlyDictionary<GameStat, int> Stats { get; private set; }
@@ -20,12 +21,13 @@ internal sealed class AtlasTree(GameController game)
     /// <summary>The ids of the allocated passives; empty until they are first read.</summary>
     public IReadOnlySet<int> PassiveIds { get; private set; } = new HashSet<int>();
 
-    public void Update()
+    /// <summary>Reads the tree from the game. What the game doesn't give stays as last read.</summary>
+    public void Read()
     {
         // Another character has another tree.
-        if (game?.Player?.GetComponent<Player>()?.PlayerName is { Length: > 0 } character && character != _character)
+        if (game?.Player?.GetComponent<Player>()?.PlayerName is { Length: > 0 } character && character != Character)
         {
-            _character = character;
+            Character = character;
             Stats = null;
             PassiveIds = new HashSet<int>();
         }

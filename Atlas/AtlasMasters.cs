@@ -40,23 +40,11 @@ internal sealed partial class AtlasMasters(GameController game)
     // Larger elements hold the Atlas tree itself, not the panel.
     private const int MaxChildren = 32;
 
-    private const int RefreshMs = 1000;
-
-    private IReadOnlyList<AtlasMasterPassive> _active;
-    private long _nextRead;
-
-    /// <summary>The chosen master's allocated passives, refreshed every second; null when the panel can't be read or isn't loaded yet.</summary>
-    public IReadOnlyList<AtlasMasterPassive> Active
+    /// <summary>Reads the chosen master's allocated passives; null when the panel can't be read or isn't loaded yet.</summary>
+    public IReadOnlyList<AtlasMasterPassive> ReadActive()
     {
-        get
-        {
-            if (Environment.TickCount64 < _nextRead)
-                return _active;
-            _nextRead = Environment.TickCount64 + RefreshMs;
-            var shown = ReadAll().Where(p => p.Shown).ToList();
-            _active = shown.Count > 0 && shown.All(p => p.State != NotLoaded) ? shown.Where(p => p.IsActive).ToList() : null;
-            return _active;
-        }
+        var shown = ReadAll().Where(p => p.Shown).ToList();
+        return shown.Count > 0 && shown.All(p => p.State != NotLoaded) ? shown.Where(p => p.IsActive).ToList() : null;
     }
 
     /// <summary>Every passive of every master; empty when the panel can't be found.</summary>

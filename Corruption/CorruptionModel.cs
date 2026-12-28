@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace EssenceHelper;
 
@@ -179,7 +181,8 @@ public static class CorruptionModel
     }
 
     /// <summary>One essence of the monolith during a walk: a known essence, or one of unknown type from a pool.</summary>
-    private readonly record struct Slot(Essence Known, EssencePool Pool)
+    /// <param name="Id">The same for the same essence or pool, and for nothing else in the walk.</param>
+    private readonly record struct Slot(Essence Known, EssencePool Pool, char Id)
     {
         public int Tier => Known?.Tier ?? Pool.Tier;
 
@@ -208,18 +211,40 @@ public static class CorruptionModel
 
             public IEnumerable<(State State, double P)> All => _states.Values;
 
-            public void Add(State state, double p)
+            public void Add(State state, double p) => Add(state.Slots, state.Upgraded, state.Rolled, state.Path, p);
+
+            // A walk gets here up to millions of times, mostly with a state it already has, so only a new one allocates.
+            public void Add(ReadOnlySpan<Slot> slots, bool upgraded, bool rolled, string path, double p)
             {
                 if (p <= 0)
                     return;
-                var key = string.Join("|", state.Slots.Select(x => x.Known?.BaseName ?? "#" + x.Pool.Index).Order(StringComparer.Ordinal))
-                          + (state.Upgraded ? "|U" : "") + (state.Rolled ? "|R" : "") + (byPath ? "|" + state.Path : "");
-                _states[key] = _states.TryGetValue(key, out var have) ? (have.State, have.P + p) : (state, p);
+
+                // The ids in order, then the flags, which are below every id and so mark where the ids end, then the path.
+                var length = slots.Length + 1 + (byPath ? path.Length : 0);
+                var key = length <= 256 ? stackalloc char[length] : new char[length];
+                for (var i = 0; i < slots.Length; i++)
+                    key[i] = slots[i].Id;
+                key[..slots.Length].Sort();
+                key[slots.Length] = (char)((upgraded ? 1 : 0) + (rolled ? 2 : 0));
+                if (byPath)
+                    path.CopyTo(key[(slots.Length + 1)..]);
+
+                ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_states.GetAlternateLookup<ReadOnlySpan<char>>(), key, out var exists);
+                if (exists)
+                    entry.P += p;
+                else
+                    entry = (new State(slots.ToArray(), upgraded, rolled, path), p);
             }
         }
 
+        // Slot ids: above the flags of a state's key, pools first.
+        private const int FirstPoolId = 4, FirstEssenceId = 32;
+
         private readonly EssencePools _pools = new(prices, rules.AddedEssence);
         private readonly Dictionary<PoolCounts, List<(double Sum, double P)>> _distributions = new();
+        private readonly Dictionary<double, (double P, double PSum)> _bins = new();
+        private readonly Dictionary<string, char> _essenceIds = new(StringComparer.Ordinal);
+        private readonly Dictionary<char, Slot> _upgraded = new();
         private readonly double _cost = costs.Of(step);
         private readonly bool _tracing = trace != null;
         private double _current;
@@ -227,11 +252,21 @@ public static class CorruptionModel
 
         private States NewStates() => new(_tracing);
 
+        private Slot Known(Essence essence)
+        {
+            var name = essence.BaseName;
+            if (!_essenceIds.TryGetValue(name, out var id))
+                _essenceIds[name] = id = (char)(FirstEssenceId + _essenceIds.Count);
+            return new Slot(essence, null, id);
+        }
+
+        private static Slot Unknown(EssencePool pool) => new(null, pool, (char)(FirstPoolId + pool.Index));
+
         /// <param name="added">Tiers of essences of unknown type the monolith holds too.</param>
         public CorruptionResult Run(IReadOnlyList<Essence> essences, IReadOnlyList<int> added = null)
         {
-            var start = essences.Select(e => new Slot(e, null))
-                .Concat((added ?? []).Select(tier => new Slot(null, _pools.Random(tier))))
+            var start = essences.Select(Known)
+                .Concat((added ?? []).Select(tier => Unknown(_pools.Random(tier))))
                 .ToArray();
             _current = Mean(ValueOf(start));
             if (_tracing)
@@ -288,7 +323,7 @@ public static class CorruptionModel
         }
 
         private State Added(State state, int tier, string label)
-            => state with { Slots = [.. state.Slots, new Slot(null, _pools.Random(tier))], Path = label == null ? null : $"{label} {Essence.TierNameOf(tier)}" };
+            => state with { Slots = [.. state.Slots, Unknown(_pools.Random(tier))], Path = label == null ? null : $"{label} {Essence.TierNameOf(tier)}" };
 
         // One corruption of every state (chance scaled by scale). States the outcome ends go to ended; the rest are returned.
         private States Corrupt(States from, States ended, string prefix, double scale)
@@ -335,38 +370,49 @@ public static class CorruptionModel
             }
 
             var e = rules.ExtraUpgradeChance;
+            var ns = new Slot[s.Length];
             for (var mask = 1; mask < 1 << n; mask++)
             {
-                var chosen = targets.Where((_, bit) => (mask & (1 << bit)) != 0).ToArray();
-                var k = chosen.Length;
+                var k = BitOperations.PopCount((uint)mask);
                 var pk = p * k / n * Math.Pow(e, k - 1) * Math.Pow(1 - e, n - k);
                 if (pk <= 0)
                     continue;
 
-                var ns = (Slot[])s.Clone();
+                s.CopyTo(ns, 0);
                 var moved = 0;
-                foreach (var i in chosen)
+                for (var bit = 0; bit < n; bit++)
                 {
+                    if ((mask & (1 << bit)) == 0)
+                        continue;
+                    var i = targets[bit];
                     ns[i] = Upgraded(s[i]);
-                    if (ns[i] != s[i])
+                    if (ns[i].Id != s[i].Id)
                         moved++;
                 }
 
                 _expectedUpgrades += pk * moved;
-                next.Add(new State(ns, state.Upgraded || moved > 0, true, Step(state.Path, prefix, k == 1 ? "Upgrade" : $"Upgrade x{k}")), pk);
+                next.Add(ns, state.Upgraded || moved > 0, true,
+                    _tracing ? Step(state.Path, prefix, k == 1 ? "Upgrade" : $"Upgrade x{k}") : null, pk);
             }
         }
 
-        private Slot Reroll(Slot slot) => new(null, _pools.Random(slot.Tier));
+        private Slot Reroll(Slot slot) => Unknown(_pools.Random(slot.Tier));
 
         // Up a tier; a Perfect one becomes a random corrupted essence. A known essence whose next tier has no price stays.
         private Slot Upgraded(Slot slot)
         {
+            if (!_upgraded.TryGetValue(slot.Id, out var upgraded))
+                _upgraded[slot.Id] = upgraded = Upgrade(slot);
+            return upgraded;
+        }
+
+        private Slot Upgrade(Slot slot)
+        {
             if (slot.Tier >= Essence.HighestTier)
-                return new Slot(null, _pools.Corrupted);
+                return Unknown(_pools.Corrupted);
             if (slot.Known is { } known)
-                return prices.Price(known.WithTier(known.Tier + 1)) != null ? new Slot(known.WithTier(known.Tier + 1), null) : slot;
-            return new Slot(null, _pools.Get(slot.Pool.Source, slot.Tier + 1));
+                return prices.Price(known.WithTier(known.Tier + 1)) != null ? Known(known.WithTier(known.Tier + 1)) : slot;
+            return Unknown(_pools.Get(slot.Pool.Source, slot.Tier + 1));
         }
 
         private void Leaf(State state, double p)
@@ -452,20 +498,20 @@ public static class CorruptionModel
             {
                 var first = counts.First();
                 var pool = _pools.All[first];
-                var bins = new Dictionary<double, (double P, double PSum)>();
-                foreach (var (sum, p) in Distribution(counts.Without(first)))
+                var rest = Distribution(counts.Without(first));
+                _bins.Clear();
+                foreach (var (sum, p) in rest)
                 {
                     foreach (var (_, price, chance) in pool.Picks)
                     {
                         var total = sum + price;
-                        var key = BinKey(total);
-                        var bin = bins.GetValueOrDefault(key);
-                        bins[key] = (bin.P + p * chance, bin.PSum + p * chance * total);
+                        ref var bin = ref CollectionsMarshal.GetValueRefOrAddDefault(_bins, BinKey(total), out _);
+                        bin = (bin.P + p * chance, bin.PSum + p * chance * total);
                     }
                 }
 
-                result = new List<(double Sum, double P)>(bins.Count);
-                foreach (var bin in bins.Values)
+                result = new List<(double Sum, double P)>(_bins.Count);
+                foreach (var bin in _bins.Values)
                     result.Add((bin.P > 0 ? bin.PSum / bin.P : 0, bin.P));
             }
 

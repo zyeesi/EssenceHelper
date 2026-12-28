@@ -32,29 +32,29 @@ internal sealed class EssenceBridge(EssenceActions actions, PlayerInventory inve
             hiddenBlock.Request(plugin, holdMs, Environment.TickCount64));
     }
 
-    /// <param name="isCorrupted">Null when it can't be read.</param>
+    /// <param name="states">The states the view was made from.</param>
     /// <param name="fromMemory">The monolith's essences from memory; null if they can't be read.</param>
     /// <param name="unpriced">What the advice has no price for; null when it wasn't asked for.</param>
     /// <returns>This reading of the monolith can be trusted; see EssenceActions.Update.</returns>
-    public bool Update(EssenceMonolith monolith, MonolithView view, bool? isCorrupted, Essence[] fromMemory,
+    public bool Update(EssenceMonolith monolith, MonolithView view, MonolithStates states, Essence[] fromMemory,
         IReadOnlyCollection<string> unpriced)
     {
-        var reading = new MonolithReading(isCorrupted, monolith.ExaltedCount,
-            fromMemory == null ? null : string.Join("|", fromMemory.AsEnumerable()), LabelAgrees(monolith, view.Label, fromMemory));
+        var reading = new MonolithReading(states.IsCorrupted, states.ExaltedCount,
+            fromMemory == null ? null : string.Join("|", fromMemory.AsEnumerable()), LabelAgrees(states, view.Label, fromMemory));
         var orbs = new OrbCounts(inventory.ExaltedOrbs, inventory.VaalOrbs);
         return actions.Update(monolith.Id, reading, orbs, view.UnreadHidden == 0 ? view.AllEssences : null,
             NextStep(view, unpriced, orbs), Environment.TickCount64);
     }
 
     /// <summary>The label shows the essences from memory, and num_essences, if readable, counts them.</summary>
-    private static bool LabelAgrees(EssenceMonolith monolith, MonolithLabel label, Essence[] fromMemory)
+    private static bool LabelAgrees(MonolithStates states, MonolithLabel label, Essence[] fromMemory)
     {
         // The label shows its first essences and counts the rest; num_essences counts them all.
         var rest = fromMemory?.ToList();
         return rest != null
                && label.Lines.All(l => rest.Remove(l.Essence))
                && rest.Count == label.HiddenCount
-               && (monolith.NumEssences is not { } count || count == fromMemory.Length);
+               && (states.NumEssences is not { } count || count == fromMemory.Length);
     }
 
     // The overlay's advice as an action. What it can't advise on, or lacks an orb for, is left to the player, not opened:

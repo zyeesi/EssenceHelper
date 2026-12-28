@@ -47,24 +47,34 @@ internal sealed class PlayerInventory(GameController game)
         if (_read)
             return;
 
-        _exaltedOrbs = Count(ExaltedOrbPath);
-        _vaalOrbs = Count(VaalOrbPath);
         _read = true;
-    }
-
-    // The whole path: the Greater and Perfect Exalted Orbs' paths can start with the same text.
-    private int? Count(string path)
-    {
+        _exaltedOrbs = _vaalOrbs = null;
         try
         {
-            return game.IngameState?.ServerData?.PlayerInventories?
-                .FirstOrDefault(i => i?.TypeId == InventoryNameE.MainInventory1)?.Inventory?.Items?
-                .Where(item => item?.Path == path)
-                .Sum(item => item.GetComponent<Stack>()?.Size ?? 1);
+            if (game.IngameState?.ServerData?.PlayerInventories?
+                    .FirstOrDefault(i => i?.TypeId == InventoryNameE.MainInventory1)?.Inventory?.Items is not { } items)
+                return;
+
+            int exalted = 0, vaal = 0;
+            foreach (var item in items)
+            {
+                // The whole path: the Greater and Perfect Exalted Orbs' paths can start with the same text.
+                switch (item?.Path)
+                {
+                    case ExaltedOrbPath:
+                        exalted += item.GetComponent<Stack>()?.Size ?? 1;
+                        break;
+                    case VaalOrbPath:
+                        vaal += item.GetComponent<Stack>()?.Size ?? 1;
+                        break;
+                }
+            }
+
+            (_exaltedOrbs, _vaalOrbs) = (exalted, vaal);
         }
         catch
         {
-            return null;
+            // Not readable right now: both stay null.
         }
     }
 }

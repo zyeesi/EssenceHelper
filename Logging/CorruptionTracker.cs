@@ -22,6 +22,9 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
     // The essence mods may show up on a released monster a moment after it leaves the monolith.
     private const long EssenceModWaitMs = 3000;
 
+    // Looking for released monsters reads all stats of each one, so not each tick.
+    private const long ReleaseCheckMs = 50;
+
     private sealed class Tracked
     {
         public EssenceMonolith Monolith;
@@ -36,6 +39,7 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
     }
 
     private readonly Dictionary<long, Tracked> _tracked = new();
+    private long _nextReleaseCheck;
 
     public void Clear() => _tracked.Clear();
 
@@ -43,7 +47,7 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
     public string[] NoticeFor(long id) => _tracked.TryGetValue(id, out var t) ? t.Notice : null;
 
     /// <param name="settled">The advice trusts this reading.</param>
-    public void Track(EssenceMonolith monolith, Essence[] essences, bool isCorrupted, bool settled, AtlasSetup atlas)
+    public void Track(EssenceMonolith monolith, Essence[] essences, bool isCorrupted, long? exaltedCount, bool settled, AtlasSetup atlas)
     {
         if (!_tracked.TryGetValue(monolith.Id, out var t))
             _tracked[monolith.Id] = t = new Tracked();
@@ -64,7 +68,7 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
 
         if (!isCorrupted)
         {
-            t.Before = new CorruptionSnapshot(essences, atlas, monolith.ExaltedCount);
+            t.Before = new CorruptionSnapshot(essences, atlas, exaltedCount);
             return;
         }
 
@@ -86,9 +90,14 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
         logs.AppendCsvRow(CorruptionLog.CsvRow(t.Before, essences, guess, DateTime.Now));
     }
 
-    /// <summary>Logs a Freed row for each tracked monolith whose monster a Vaal Orb released.</summary>
+    /// <summary>Logs a Freed row for each tracked monolith whose monster a Vaal Orb released. Looks every ReleaseCheckMs.</summary>
     public void CheckReleased()
     {
+        var now = Environment.TickCount64;
+        if (now < _nextReleaseCheck)
+            return;
+        _nextReleaseCheck = now + ReleaseCheckMs;
+
         foreach (var t in _tracked.Values.Where(t => !t.Done && t.Before != null && t.Monolith != null))
         {
             try
@@ -121,7 +130,7 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
         // Only a monolith that is corrupted was Vaaled: a monolith next to it can release the same way without one.
         t.Done = true;
         var before = t.Before.Essences;
-        if (essences is { Length: > 0 } && t.Monolith.IsCorrupted == true)
+        if (essences is { Length: > 0 } && t.Monolith.ReadStates().IsCorrupted == true)
             logs.AppendCsvRow(CorruptionLog.CsvRow(t.Before, essences, CorruptionGuess.Find(before, essences), DateTime.Now, freed: true));
     }
 }

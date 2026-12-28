@@ -74,10 +74,12 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
     public override void AreaChange(AreaInstance area)
     {
+        _atlas.RequestRead();
         _prices.Clear();
         _advisor.Clear();
         _tracker.Clear();
         _released.Clear();
+        _releasedViews = [];
         _actions.Clear();
     }
 
@@ -90,10 +92,12 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
         if (Settings.Debug.WriteCorruptionLog)
             _tracker.CheckReleased();
-        _released.Update(Settings.Display.ShowReleasedEssences);
-        _releasedViews = _released.Released
-            .Select(m => new ReleasedMonsterView(m.Name, (m.Essences ?? []).Select(e => Priced(e, default, false)).ToList()))
-            .ToList();
+        if (_released.Update(Settings.Display.ShowReleasedEssences))
+        {
+            _releasedViews = _released.Released
+                .Select(m => new ReleasedMonsterView(m.Name, (m.Essences ?? []).Select(e => Priced(e, default, false)).ToList()))
+                .ToList();
+        }
 
         foreach (var labelOnGround in GameController?.IngameState?.IngameUi?.ItemsOnGroundLabelsVisible ?? [])
         {
@@ -118,8 +122,8 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
     {
         // Read once: the advice and what it is based on must be from the same moment.
         // Unreadable counts as corrupted: no advice is better than advice on a corrupted monolith.
-        var corruptedState = monolith.IsCorrupted;
-        var isCorrupted = corruptedState ?? true;
+        var states = monolith.ReadStates();
+        var isCorrupted = states.IsCorrupted ?? true;
         var shown = label.Lines.Select(l => Priced(l.Essence, l.Rect, !isCorrupted)).ToList();
 
         // Memory has the full list, in label order; the label shows at most 4 of them.
@@ -146,18 +150,18 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         {
             unpriced = _advisor.Unpriced(essences);
             if (unpriced.Length == 0)
-                corruption = _advisor.Advise(essences, atlas, UsableExalts(monolith, atlas), out recalculating);
+                corruption = _advisor.Advise(essences, atlas, UsableExalts(states, atlas), out recalculating);
         }
 
         var view = new MonolithView(monolith.Id, label, shown, hidden, unreadHidden, isCorrupted, corruption, atlas,
             unpriced is { Length: > 0 } ? ["Can't advise, no price for:", .. unpriced] : _tracker.NoticeFor(monolith.Id), essences,
             corruption is { Go: true } d ? CorruptionAdvice.MissingOrb(d.Result.Step, _inventory.ExaltedOrbs, _inventory.VaalOrbs) : null,
             recalculating);
-        var settled = _bridge.Update(monolith, view, corruptedState, fromMemory, unpriced);
+        var settled = _bridge.Update(monolith, view, states, fromMemory, unpriced);
 
         // Only a readable state counts here: a monolith whose state went away (released, unloaded) wasn't Vaaled.
-        if (Settings.Debug.WriteCorruptionLog && unreadHidden == 0 && corruptedState is { } vaaled)
-            _tracker.Track(monolith, essences, vaaled, settled, atlas);
+        if (Settings.Debug.WriteCorruptionLog && unreadHidden == 0 && states.IsCorrupted is { } vaaled)
+            _tracker.Track(monolith, essences, vaaled, states.ExaltedCount, settled, atlas);
         return view;
     }
 
@@ -176,11 +180,11 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
     // How many Exalted Orbs the advice can use: what the monolith can still take, and unless they are always suggested, no
     // more than the player carries.
-    private int UsableExalts(EssenceMonolith monolith, AtlasSetup atlas)
+    private int UsableExalts(MonolithStates states, AtlasSetup atlas)
     {
         if (Settings.Corruption.CorruptOnly)
             return 0;
-        var left = monolith.ExaltsLeft(atlas.ExaltLimit);
+        var left = states.ExaltsLeft(atlas.ExaltLimit);
         return left == 0 || Settings.Corruption.AlwaysSuggestExalts ? left : Math.Min(left, _inventory.ExaltedOrbs ?? 0);
     }
 

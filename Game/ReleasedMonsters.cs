@@ -12,10 +12,14 @@ namespace EssenceHelper;
 /// </summary>
 internal sealed class ReleasedMonsters(GameController game, Action<string> logMessage)
 {
+    // Checking a monster reads all of its stats and mods, so not each tick.
+    private const int CheckMs = 100;
+
     private readonly Dictionary<long, uint> _byMonolith = new();
     private readonly HashSet<uint> _found = [];
     private readonly List<EssenceMonster> _released = [];
     private bool _findRequested;
+    private long _nextCheck;
 
     /// <summary>Every watched monster that is out of its monolith, alive and carrying essence mods.</summary>
     public IReadOnlyList<EssenceMonster> Released => _released;
@@ -25,6 +29,7 @@ internal sealed class ReleasedMonsters(GameController game, Action<string> logMe
         _byMonolith.Clear();
         _found.Clear();
         _released.Clear();
+        _nextCheck = 0;
     }
 
     /// <summary>Watch the monolith's sealed monster.</summary>
@@ -33,8 +38,14 @@ internal sealed class ReleasedMonsters(GameController game, Action<string> logMe
     /// <summary>On the next Update, watch every nearby monster with essence mods.</summary>
     public void FindNearby() => _findRequested = true;
 
-    public void Update(bool watchMonoliths)
+    /// <returns>Whether Released was read again; it is every CheckMs.</returns>
+    public bool Update(bool watchMonoliths)
     {
+        var now = Environment.TickCount64;
+        if (now < _nextCheck && !_findRequested)
+            return false;
+        _nextCheck = now + CheckMs;
+
         _released.Clear();
         if (_findRequested)
         {
@@ -65,9 +76,11 @@ internal sealed class ReleasedMonsters(GameController game, Action<string> logMe
             }
             catch
             {
-                // Entity read mid-update: try again next tick.
+                // Entity read mid-update: try again next time.
             }
         }
+
+        return true;
     }
 
     private void Forget(uint id)

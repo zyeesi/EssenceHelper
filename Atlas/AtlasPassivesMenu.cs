@@ -8,11 +8,15 @@ using ExileCore2.Shared.Nodes;
 namespace EssenceHelper;
 
 /// <summary>
-/// The current area's Atlas setup, read each tick, and the 1.0 Conquerors of Wraeclast settings panel: what applies in the
+/// The current area's Atlas setup, and the 1.0 Conquerors of Wraeclast settings panel: what applies in the
 /// area, and the passives to set by hand when they aren't read from the game.
 /// </summary>
 internal sealed class AtlasPassivesMenu
 {
+    // How often Current is made again from the last passives read, the settings and the area, and how often the passives are
+    // read while the Atlas passive tree is open.
+    private const int RefreshMs = 500;
+
     private readonly GameController _game;
     private readonly CorruptionSettings _settings;
     private readonly AtlasTree _tree;
@@ -21,6 +25,9 @@ internal sealed class AtlasPassivesMenu
     // What the game gave Current, for the panel; the stats include the Atlas Masters ones.
     private IReadOnlyDictionary<GameStat, int> _gameStats = new Dictionary<GameStat, int>();
     private IReadOnlyList<AtlasMasterPassive> _gameMasters;
+    private long _nextRefresh;
+    private bool _readPending = true;
+    private bool _panelOpen;
 
     public AtlasPassivesMenu(GameController game, CorruptionSettings settings)
     {
@@ -31,24 +38,69 @@ internal sealed class AtlasPassivesMenu
         settings.AtlasPassives.Panel.DrawDelegate = DrawPanel;
     }
 
-    /// <summary>The setup the calculations use this tick.</summary>
+    /// <summary>The setup the calculations use.</summary>
     public AtlasSetup Current { get; private set; } = AtlasPassives.Read(new Dictionary<GameStat, int>(), null, 0, false);
+
+    /// <summary>Reads the passives from the game on the next Update: call this on area change.</summary>
+    public void RequestRead()
+    {
+        _readPending = true;
+        _nextRefresh = 0;
+    }
+
+    /// <summary>
+    /// The setup. The passives are only read after an area change, while the Atlas passive tree is open, and once more when it
+    /// closes.
+    /// </summary>
+    public AtlasSetup Update()
+    {
+        // HUD waits a moment after an area change for the game's data to be ready (its Area Refresh Delay setting).
+        if (_game == null || _game.IsLoading || _game.IsWaitingForDelayedAreaChange)
+            return Current;
+
+        var panelOpen = _game.IngameState?.IngameUi?.AtlasTreePanel is { IsVisible: true };
+        if (panelOpen != _panelOpen)
+            RequestRead();
+        _panelOpen = panelOpen;
+
+        var now = Environment.TickCount64;
+        if (now < _nextRefresh)
+            return Current;
+        _nextRefresh = now + RefreshMs;
+
+        if (_readPending || panelOpen)
+        {
+            ReadPassives();
+            _readPending = false;
+        }
+
+        Refresh();
+        return Current;
+    }
+
+    // What the game doesn't give stays as last read, unless this is another character.
+    private void ReadPassives()
+    {
+        var character = _tree.Character;
+        _tree.Read();
+        if (_tree.Character != character)
+            _gameMasters = null;
+        _gameMasters = _masters.ReadActive() ?? _gameMasters;
+    }
 
     /// <summary>
     /// From the game's Atlas stats and Atlas Masters passives when Read Atlas passives from game is on and they can be
     /// read, otherwise from the manual settings; Doryani's Science alone is manual while only the Atlas Masters aren't read. Area level and Desert gating apply to both.
     /// </summary>
-    public AtlasSetup Update()
+    private void Refresh()
     {
         var passives = _settings.AtlasPassives;
         var mapStats = _game?.IngameState?.Data?.MapStatsVisible;
         var areaLevel = _game?.Area?.CurrentArea?.RealLevel ?? 0;
         var areaName = _game?.Area?.CurrentArea?.Name;
         var biomeName = BiomeName(AtlasPassives.BiomeOf(mapStats));
-        _tree.Update();
         if (_settings.ReadAtlasFromGame && _tree.Stats is { } stats)
         {
-            _gameMasters = _masters.Active;
             _gameStats = Sum(stats, _gameMasters?.SelectMany(p => p.Stats) ?? ManualMasterStats(passives));
             Current = AtlasPassives.Read(_gameStats, mapStats, areaLevel, true, areaName, biomeName,
                 _gameMasters?.Select(p => p.Id).ToList()) with
@@ -63,8 +115,6 @@ internal sealed class AtlasPassivesMenu
                 NotFound = _settings.ReadAtlasFromGame,
             };
         }
-
-        return Current;
     }
 
     // The Atlas stats plus what the Atlas Masters passives grant.
