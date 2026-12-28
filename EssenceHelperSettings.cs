@@ -233,10 +233,6 @@ public class DebugSettings
         "If the Vaal frees the monster, the essences it carries are the \"after\"")]
     public ToggleNode WriteCorruptionLog { get; set; } = new ToggleNode(false);
 
-    [Menu("Scan offsets")]
-    [JsonIgnore]
-    public ButtonNode ScanOffsets { get; set; } = new ButtonNode();
-
     [Menu("Show essences of released monsters",
         "Searches every nearby monster for essences and shows the ones found in the released monster window at the top " +
         "of the screen, until they die or you leave the area")]

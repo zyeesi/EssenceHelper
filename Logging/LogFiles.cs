@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace EssenceHelper;
 
-/// <summary>The plugin's log folder: daily logs, corruptions.csv and the debug scans. Can be used from any thread.</summary>
+/// <summary>The plugin's log folder: daily logs and corruptions.csv. Can be used from any thread.</summary>
 internal sealed class LogFiles(string directory, Action<string> logError)
 {
     public string Directory { get; } = directory;
@@ -41,13 +41,6 @@ internal sealed class LogFiles(string directory, Action<string> logError)
                 _csvPath = null;
             File.AppendAllText(CsvPath, File.Exists(CsvPath) ? row : CorruptionLog.CsvHeader + Environment.NewLine + row);
         });
-    }
-
-    /// <summary>Writes a new "&lt;name&gt;-&lt;date-time&gt;.txt"; its path, or null if it couldn't be written.</summary>
-    public string WriteNew(string name, string text)
-    {
-        var path = Path.Combine(Directory, $"{name}-{DateTime.Now:yyyy-MM-dd-HHmmss}.txt");
-        return Try(path, () => File.WriteAllText(path, text)) ? path : null;
     }
 
     private bool Try(string what, Action write)

@@ -203,16 +203,6 @@ public static class AtlasPassives
 
     public const GameStat ExaltLimitStat = GameStat.MapExaltsCanBeAppliedToEssencesLimit;
 
-    /// <summary>Every Atlas stat Read looks at, for the debug scan.</summary>
-    public static IEnumerable<GameStat> AtlasStats =>
-        Lattice.Select(l => l.Stat)
-            .Append(ExtraCorruptionStat)
-            .Concat(PerfectChance.Select(p => p.Stat))
-            .Concat(EssenceDowsing.Concat(CrystallinePatterns).Select(o => o.Stat))
-            .Append(HistoryOfTheFaridun.Stat)
-            .Append(ExaltLimitStat)
-            .Distinct();
-
     public static AtlasSetup Read(IReadOnlyDictionary<GameStat, int> atlasStats, IReadOnlyDictionary<GameStat, int> mapStats,
         int areaLevel, bool fromGame, string areaName = null, string biomeName = null, IReadOnlyList<string> masterPassives = null)
     {

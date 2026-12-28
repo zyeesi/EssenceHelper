@@ -27,7 +27,6 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
     private readonly OverlayBlock _hiddenBlock = new();
     private EssenceBridge _bridge;
     private OverlayRenderer _renderer;
-    private bool _scanRequested;
 
     private readonly List<MonolithView> _monoliths = [];
     private List<ReleasedMonsterView> _releasedViews = [];
@@ -61,7 +60,6 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
             Directory.CreateDirectory(_logs.Directory);
             Process.Start("explorer.exe", _logs.Directory);
         };
-        Settings.Debug.ScanOffsets.OnPressed += () => _scanRequested = true;
         Settings.Debug.FindReleasedMonsters.OnPressed += () => _released.FindNearby();
         Settings.Debug.WriteLog.OnValueChanged += (_, _) => _advisor.ClearLogged();
         Settings.Debug.WriteCorruptionLog.OnValueChanged += (_, _) => _tracker.Clear();
@@ -86,8 +84,6 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
     public override void Tick()
     {
         _monoliths.Clear();
-        var scan = _scanRequested ? new OffsetScan(GameController) : null;
-        _scanRequested = false;
         var atlas = _atlas.Update();
         _inventory.Refresh();
         _actions.Ticked(Environment.TickCount64);
@@ -115,12 +111,7 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
             if (Settings.Display.ShowReleasedEssences && monolith.SealedMonsterId is var monsterId and not 0)
                 _released.Watch(monolith, monsterId);
-
-            scan?.AddMonolith(monolith, label.Lines.Select(l => l.Essence.BaseName).ToList(), _monoliths[^1].AllEssences, onScreen: true);
         }
-
-        if (scan != null)
-            WriteScan(scan, atlas);
     }
 
     private MonolithView View(EssenceMonolith monolith, MonolithLabel label, AtlasSetup atlas)
@@ -195,17 +186,6 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
 
     private PricedEssence Priced(Essence essence, RectangleF rect, bool showUpgrade)
         => PricedEssence.Create(essence, rect, _prices, Settings.Price, showUpgrade);
-
-    private void WriteScan(OffsetScan scan, AtlasSetup atlas)
-    {
-        // Tracked monoliths left out above (released, or label not on screen) are scanned from their entity.
-        foreach (var (monolith, reading) in _tracker.Monoliths.Where(t => _monoliths.All(m => m.Id != t.Monolith.Id)))
-            scan.AddMonolith(monolith, [], reading, onScreen: false);
-
-        scan.AddAtlas(atlas);
-        if (_logs.WriteNew("offsets", scan.Text) is { } path)
-            LogMessage($"{Name}: wrote {path}");
-    }
 
     public override void Render()
     {

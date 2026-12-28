@@ -198,5 +198,4 @@ var (action, reason, profit) = getAction?.Invoke(label.ItemOnGround.Id) ?? ("Lea
 
 - **Write calculation log:** saves the full calculation for each monolith.
 - **Write before / after log:** saves each corruption's result to `corruptions.csv`.
-- **Scan offsets:** checks that the plugin still reads the game correctly after a patch.
 - **Show essences of released monsters:** finds released monsters nearby and shows their essences. For when you've left an area.

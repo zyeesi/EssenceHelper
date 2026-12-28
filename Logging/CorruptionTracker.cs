@@ -42,10 +42,6 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
     /// <summary>Lines to show over the monolith, when its corruption couldn't be explained.</summary>
     public string[] NoticeFor(long id) => _tracked.TryGetValue(id, out var t) ? t.Notice : null;
 
-    /// <summary>Every tracked monolith with its last reading, for the debug scan.</summary>
-    public IEnumerable<(EssenceMonolith Monolith, Essence[] Reading)> Monoliths
-        => _tracked.Values.Where(t => t.Monolith != null).Select(t => (t.Monolith, t.Reading ?? []));
-
     /// <param name="settled">The advice trusts this reading.</param>
     public void Track(EssenceMonolith monolith, Essence[] essences, bool isCorrupted, bool settled, AtlasSetup atlas)
     {
@@ -128,8 +124,4 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
         if (essences is { Length: > 0 } && t.Monolith.IsCorrupted == true)
             logs.AppendCsvRow(CorruptionLog.CsvRow(t.Before, essences, CorruptionGuess.Find(before, essences), DateTime.Now, freed: true));
     }
-
-    /// <summary>The same essences, in any order.</summary>
-    public static bool SameEssences(IEnumerable<Essence> a, IEnumerable<Essence> b)
-        => a.Select(e => e.BaseName).Order(StringComparer.Ordinal).SequenceEqual(b.Select(e => e.BaseName).Order(StringComparer.Ordinal));
 }

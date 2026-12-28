@@ -31,16 +31,9 @@ internal sealed partial class AtlasMasters(GameController game)
     // The state of every passive until the Atlas passive tree is first opened after the game starts.
     private const int NotLoaded = 0;
 
-    // In a passive's element: its state, and the address of its data row.
-    private const int StateOffset = 0x500;
-    private const int RowOffset = 0x508;
-
-    // In a data row: the address of its Id, then two lists of the same length, each a count and an address.
-    private const int StatCountOffset = 0x28;
-    private const int StatsOffset = 0x30;
-    private const int ValueCountOffset = 0x38;
-    private const int ValuesOffset = 0x40;
-    private const int RowBytes = 0x48;
+    // A list in a data row is a count and an address. The stats and their values are two lists of the same length.
+    private const int ListBytes = 16;
+    private static readonly int RowBytes = Math.Max(GameOffsets.AtlasMasterRowStats, GameOffsets.AtlasMasterRowValues) + ListBytes;
     private const int StatReferenceBytes = 16;
     private const int MaxStats = 16;
 
@@ -109,23 +102,23 @@ internal sealed partial class AtlasMasters(GameController game)
 
     private AtlasMasterPassive ReadPassive(Element element)
     {
-        if (element == null || Read(element.Address + StateOffset, RowOffset - StateOffset + 8) is not { } fields)
-            return null;
-        if (Read(BitConverter.ToInt64(fields, RowOffset - StateOffset), RowBytes) is not { } row)
+        if (element == null || Read(element.Address + GameOffsets.AtlasMasterRow, sizeof(long)) is not { } address ||
+            Read(BitConverter.ToInt64(address, 0), RowBytes) is not { } row)
             return null;
         var id = ReadText(BitConverter.ToInt64(row, 0));
-        return id != null && MasterPassiveId().IsMatch(id)
-            ? new AtlasMasterPassive(id, element.IsVisibleLocal, BitConverter.ToInt32(fields, 0), ReadStats(row))
+        return id != null && MasterPassiveId().IsMatch(id) && Read(element.Address + GameOffsets.AtlasMasterState, sizeof(long)) is { } state
+            ? new AtlasMasterPassive(id, element.IsVisibleLocal, BitConverter.ToInt32(state, 0), ReadStats(row))
             : null;
     }
 
     private List<(GameStat, int)> ReadStats(byte[] row)
     {
         var stats = new List<(GameStat, int)>();
-        var count = BitConverter.ToInt64(row, StatCountOffset);
-        if (count is <= 0 or > MaxStats || BitConverter.ToInt64(row, ValueCountOffset) != count ||
-            Read(BitConverter.ToInt64(row, StatsOffset), (int)count * StatReferenceBytes) is not { } references ||
-            Read(BitConverter.ToInt64(row, ValuesOffset), (int)count * sizeof(int)) is not { } values)
+        var (count, statsAddress) = List(GameOffsets.AtlasMasterRowStats);
+        var (valueCount, valuesAddress) = List(GameOffsets.AtlasMasterRowValues);
+        if (count is <= 0 or > MaxStats || valueCount != count ||
+            Read(statsAddress, (int)count * StatReferenceBytes) is not { } references ||
+            Read(valuesAddress, (int)count * sizeof(int)) is not { } values)
             return stats;
 
         for (var i = 0; i < count; i++)
@@ -135,6 +128,8 @@ internal sealed partial class AtlasMasters(GameController game)
         }
 
         return stats;
+
+        (long Count, long Address) List(int offset) => (BitConverter.ToInt64(row, offset), BitConverter.ToInt64(row, offset + sizeof(long)));
     }
 
     private string ReadText(long address)
@@ -144,7 +139,7 @@ internal sealed partial class AtlasMasters(GameController game)
 
     // Data rows are packed, so unlike other pointers their addresses can have any alignment.
     private byte[] Read(long address, int size)
-        => address is > 0x10000 and < 0x7FFF_FFFF_FFFF && MonolithScan.Read(game.Memory, address, size) is { } bytes && bytes.Length == size
+        => address is > 0x10000 and < 0x7FFF_FFFF_FFFF && MonolithMemory.Read(game.Memory, address, size) is { } bytes && bytes.Length == size
             ? bytes
             : null;
 

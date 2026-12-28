@@ -52,23 +52,6 @@ internal sealed class EssenceMonster(Entity entity)
         }
     }
 
-    /// <summary>The raw MonsterInsideMonolith value, for the debug scan.</summary>
-    public string InsideMonolithText
-    {
-        get
-        {
-            try
-            {
-                return Entity.Stats == null ? "no stats"
-                    : Entity.Stats.TryGetValue(GameStat.MonsterInsideMonolith, out var value) ? value.ToString() : "absent";
-            }
-            catch (System.Exception ex)
-            {
-                return "error " + ex.Message;
-            }
-        }
-    }
-
     /// <summary>The essences' base names from its essence mods; null if the mods can't be read.</summary>
     public string[] EssenceNames
     {

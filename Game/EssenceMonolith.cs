@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using ExileCore2;
 using ExileCore2.PoEMemory.Components;
@@ -73,7 +72,7 @@ internal sealed class EssenceMonolith(Entity entity, GameController game)
                 if (Component is not { } monolith || items == null)
                     return null;
 
-                var list = MonolithScan.ReadEssences(game.Memory, items, monolith.Address);
+                var list = MonolithMemory.ReadEssences(game.Memory, items, monolith.Address);
                 return list is { Count: > 0 } && list.All(i => !string.IsNullOrEmpty(i.BaseName))
                     ? list.Select(i => i.BaseName).ToArray()
                     : null;
@@ -89,12 +88,10 @@ internal sealed class EssenceMonolith(Entity entity, GameController game)
     public Essence[] Essences => EssenceNames is { } names ? Essence.ParseAll(names) : null;
 
     /// <summary>Entity id of the sealed monster; it stays the same once the monster is released.</summary>
-    public uint SealedMonsterId => Component is { } c ? MonolithScan.ReadSealedMonsterId(game.Memory, c.Address) : 0;
+    public uint SealedMonsterId => Component is { } c ? MonolithMemory.ReadSealedMonsterId(game.Memory, c.Address) : 0;
 
     public EssenceMonster SealedMonster => EssenceMonster.Find(SealedMonsterId);
 
     /// <summary>The monster is out: the monolith has nothing left to price or advise on.</summary>
     public bool IsReleased => SealedMonster?.InsideMonolith == false;
-
-    public static IEnumerable<string> StateNames => [IsCorruptedState, ExaltedCountState, NumEssencesState];
 }
