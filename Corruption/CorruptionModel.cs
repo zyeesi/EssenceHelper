@@ -115,22 +115,22 @@ public sealed class CorruptionTrace
 /// on with: the best of stopping (0), corrupting and exalting again. That is worked out per tier of the added essence, its
 /// type still a pick from the pool, and weighted with P(t).
 ///
-/// Example: Perfect A (2 ex) + Perfect B (3 ex), g = 1, q = 0, odds Freed 0.3, Add 0.3, Reroll 0.3, Upgrade 0.1,
-/// p = 0.2, e = 0.05, no type weights, Vaal Orb 4 ex, corrupt only.
+/// Example: Perfect A (2 ex) + Perfect B (3 ex), g = 1, q = 0, odds Freed 0.31, Add 0.31, Reroll 0.31, Upgrade 0.07,
+/// p = 0.2, e = 0.22, no type weights, Vaal Orb 4 ex, corrupt only.
 ///   Perfect pool [1, 2, 3, 14] (average 5), Greater pool [0.5, 1, 1.5, 3] (average 1.5),
 ///   corrupted pool [8, 10, 85, 277] (average 95). An added essence is worth 0.8 x 1.5 + 0.2 x 5 = 2.2.
 ///   Current value 2 + 3 = 5; break-even is 5 + 4 = 9.
-///     Freed          0.3     5                       profit -4
-///     Add            0.3     5 + added = 7.2         profit -3.5 .. -1 (Greater), -3, -2, -1, +10 (Perfect)
-///     Reroll         0.3     2 random Perfect = 10   profit +1 on average; 16 pairs, the 7 holding a 14 win
-///     Upgrade A      0.0475  3 + corrupted = 98      (0.1 x 1/2 x 0.95) profit +2, +4, +79, +271
-///     Upgrade B      0.0475  2 + corrupted = 97      profit +1, +3, +78, +270
-///     Upgrade A + B  0.005   2 corrupted = 190       (0.1 x 2/2 x 0.05) every pair wins
-///   Expected value  = 0.3 x 5 + 0.3 x 7.2 + 0.3 x 10 + 0.0475 x (98 + 97) + 0.005 x 190 = 16.8725;
-///   expected profit 16.8725 - 5 - 4 = +7.8725
-///   Chance to profit = 0.3 x 0.2 x 1/4 + 0.3 x 7/16 + 0.1 = 24.63%; average win = 10.606 / 24.63% = +43.07
-///   Chance to lose  = 75.38%; average loss = -2.734 / 75.38% = -3.63
-///   Check: 24.63% x 43.07 + 75.38% x -3.63 = +7.8725 = expected profit.
+///     Freed          0.31    5                       profit -4
+///     Add            0.31    5 + added = 7.2         profit -3.5 .. -1 (Greater), -3, -2, -1, +10 (Perfect)
+///     Reroll         0.31    2 random Perfect = 10   profit +1 on average; 16 pairs, the 7 holding a 14 win
+///     Upgrade A      0.0273  3 + corrupted = 98      (0.07 x 1/2 x 0.78) profit +2, +4, +79, +271
+///     Upgrade B      0.0273  2 + corrupted = 97      profit +1, +3, +78, +270
+///     Upgrade A + B  0.0154  2 corrupted = 190       (0.07 x 2/2 x 0.22) every pair wins
+///   Expected value  = 0.31 x 5 + 0.31 x 7.2 + 0.31 x 10 + 0.0273 x (98 + 97) + 0.0154 x 190 = 15.1315;
+///   expected profit 15.1315 - 5 - 4 = +6.1315
+///   Chance to profit = 0.31 x 0.2 x 1/4 + 0.31 x 7/16 + 0.07 = 22.11%; average win = 8.956 / 22.11% = +40.50
+///   Chance to lose  = 77.89%; average loss = -2.825 / 77.89% = -3.63
+///   Check: 22.11% x 40.50 + 77.89% x -3.63 = +6.1315 = expected profit.
 ///
 /// Price totals within about 0.5% of each other share a bin (each bin keeps its exact average, so the expected value stays
 /// exact), keeping the combinations to a few thousand.

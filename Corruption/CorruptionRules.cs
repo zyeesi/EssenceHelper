@@ -35,7 +35,7 @@ public sealed record CorruptionOdds(IReadOnlyList<(CorruptionOutcome Outcome, do
             .ToList());
     }
 
-    /// <summary>"Freed 30%, Add 30%, Reroll 30%, Upgrade 10%".</summary>
+    /// <summary>"Freed 31%, Add 31%, Reroll 31%, Upgrade 7%".</summary>
     public string Text => string.Join(", ", Outcomes.Select(o => $"{o.Outcome} {o.Chance * 100:0.#}%"));
 }
 
@@ -93,13 +93,14 @@ public sealed record CorruptionRules(
     double ExtraUpgradeChance,
     bool FreedEndsSequence)
 {
-    // Placeholder estimates; Upgrade has the same chance with every Corrupted Lattices choice.
+    // Estimates, fitted to 214 logged corruptions: Freed, Add and Reroll can't be told apart yet.
+    // Upgrade has the same chance with every Corrupted Lattices choice.
     public static readonly CorruptionOdds BaseOdds = new(
     [
-        (CorruptionOutcome.Freed, 0.3),
-        (CorruptionOutcome.Add, 0.3),
-        (CorruptionOutcome.Reroll, 0.3),
-        (CorruptionOutcome.Upgrade, 0.1),
+        (CorruptionOutcome.Freed, 0.31),
+        (CorruptionOutcome.Add, 0.31),
+        (CorruptionOutcome.Reroll, 0.31),
+        (CorruptionOutcome.Upgrade, 0.07),
     ]);
 
     public const int BaseGuaranteedCorruptions = 1;
@@ -108,14 +109,14 @@ public sealed record CorruptionRules(
     /// When a corruption rolls Upgrade, one random upgradable essence always goes up a tier. This is the chance that each
     /// other upgradable essence goes up in that same roll, every one rolled on its own; at 0, Upgrade always hits exactly
     /// one. It doesn't change how often Upgrade is rolled (Odds) or how many corruptions happen (ExtraCorruptionChance).
-    /// A placeholder estimate.
+    /// An estimate from the same corruptions, somewhere from 0.14 to 0.32.
     /// </summary>
-    public const double BaseExtraUpgradeChance = 0.05;
+    public const double BaseExtraUpgradeChance = 0.22;
 
     public static readonly CorruptionRules Base = new(BaseOdds, BaseGuaranteedCorruptions, 0, AddedEssenceOdds.Base,
         BaseExtraUpgradeChance, FreedEndsSequence: true);
 
-    /// <summary>"Freed 30%, ..., 1 corruption(s), 37% chance of one more".</summary>
+    /// <summary>"Freed 31%, ..., 1 corruption(s), 37% chance of one more".</summary>
     public string Text => $"{Odds.Text}, {GuaranteedCorruptions} corruption(s)" +
                           (ExtraCorruptionChance > 0 ? $", {ExtraCorruptionChance * 100:0.#}% chance of one more" : "");
 }

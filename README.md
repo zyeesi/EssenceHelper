@@ -31,10 +31,10 @@ A Vaal Orb corrupts the monolith once. One of these happens:
 
 | Outcome | Chance | What it does |
 |---|---|---|
-| Freed | 30% | Releases the monster with its essences unchanged, stops further corruption |
-| Add | 30% | Adds a random Greater essence, (estimated) 20% of the time a Perfect one |
-| Reroll | 30% | Turns every essence into a random one of the same tier |
-| Upgrade | 10% | Raises one essence a tier, (estimated) 5% of the time more than one |
+| Freed | 31% | Releases the monster with its essences unchanged, stops further corruption |
+| Add | 31% | Adds a random Greater essence, (estimated) 20% of the time a Perfect one |
+| Reroll | 31% | Turns every essence into a random one of the same tier |
+| Upgrade | 7% | Raises one essence a tier, (estimated) 22% of the time multiple upgrades |
 
 All of these numbers are estimates.
 
@@ -80,13 +80,13 @@ For example, two Perfect essences worth 2 ex and 3 ex (5 ex in total), one corru
 
 | Outcome | Chance | Worth afterwards | Chance x worth |
 |---|---|---|---|
-| Freed | 30% | 5 (unchanged) | 1.5 |
-| Add | 30% | 7.2 (5 + an added essence, 2.2 on average) | 2.2 |
-| Reroll | 30% | 10 (two random Perfect) | 3.0 |
-| Upgrade | 10% | about 102 (usually one becomes corrupted, rarely both) | 10.2 |
-| **Expected value** | | | **16.9** |
+| Freed | 31% | 5 (unchanged) | 1.6 |
+| Add | 31% | 7.2 (5 + an added essence, 2.2 on average) | 2.2 |
+| Reroll | 31% | 10 (two random Perfect) | 3.1 |
+| Upgrade | 7% | about 118 (one becomes corrupted, 22% of the time both) | 8.2 |
+| **Expected value** | | | **15.1** |
 
-Expected profit = 16.9 - 5 - 4 = **+7.9 ex**. Most of it comes from the 10% Upgrade, so you would usually lose a little and sometimes win big.
+Expected profit = 15.1 - 5 - 4 = **+6.1 ex**. Most of it comes from the 7% Upgrade, so you would usually lose a little and sometimes win big.
 
 When you can use an Exalted Orb, exalting first is compared with corrupting right away. An extra essence can make the corruption worse, because an Upgrade may hit a new Greater instead of a Perfect, so exalting first is only better when it earns more than it takes off the corruption.
 
@@ -122,7 +122,7 @@ If a monolith says "Open Atlas and Master panels" instead of the advice, do that
 
 | Passive | Effect on essences |
 |---|---|
-| Corrupted Lattices: always change | Never Freed; Add and Reroll become 45% each |
+| Corrupted Lattices: always change | Never Freed; Add and Reroll become 46.5% each |
 | Corrupted Lattices: additional time | Corrupts a second time |
 | Intensifying Energies | 37% chance of one more corruption |
 | Doryani's Science: Archaic Corruption | 13% chance of one more corruption |
