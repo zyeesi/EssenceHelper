@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace EssenceHelper;
 
@@ -76,18 +77,36 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
         if (t.Before == null)
             return;
 
-        var guess = CorruptionGuess.Find(t.Before.Essences, essences);
-        if (guess.Outcomes < 0)
-        {
-            t.Notice =
-            [
-                "Corruption guess: none",
-                $"Before: {string.Join(", ", t.Before.Essences.AsEnumerable())}",
-                $"After: {string.Join(", ", essences.AsEnumerable())}",
-            ];
-        }
+        Log(t, essences, freed: false);
+    }
 
-        logs.AppendCsvRow(CorruptionLog.CsvRow(t.Before, essences, guess, DateTime.Now));
+    // Guessing can take a while with many essences, so it runs in the background.
+    private void Log(Tracked t, Essence[] after, bool freed)
+    {
+        var before = t.Before;
+        var at = DateTime.Now;
+        Task.Run(() =>
+        {
+            try
+            {
+                var guess = CorruptionGuess.Find(before.Essences, after);
+                if (guess.IsNone && !freed)
+                {
+                    t.Notice =
+                    [
+                        "Corruption guess: none",
+                        $"Before: {string.Join(", ", before.Essences.AsEnumerable())}",
+                        $"After: {string.Join(", ", after.AsEnumerable())}",
+                    ];
+                }
+
+                logs.AppendCsvRow(CorruptionLog.CsvRow(before, after, guess, at, freed));
+            }
+            catch (Exception ex)
+            {
+                logError($"before / after log failed: {ex.Message}");
+            }
+        });
     }
 
     /// <summary>Logs a Freed row for each tracked monolith whose monster a Vaal Orb released. Looks every ReleaseCheckMs.</summary>
@@ -129,8 +148,7 @@ internal sealed class CorruptionTracker(LogFiles logs, Action<string> logError)
 
         // Only a monolith that is corrupted was Vaaled: a monolith next to it can release the same way without one.
         t.Done = true;
-        var before = t.Before.Essences;
         if (essences is { Length: > 0 } && t.Monolith.ReadStates().IsCorrupted == true)
-            logs.AppendCsvRow(CorruptionLog.CsvRow(t.Before, essences, CorruptionGuess.Find(before, essences), DateTime.Now, freed: true));
+            Log(t, essences, freed: true);
     }
 }

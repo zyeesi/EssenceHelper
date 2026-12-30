@@ -17,6 +17,13 @@ internal sealed class AtlasPassivesMenu
     // read while the Atlas passive tree is open.
     private const int RefreshMs = 500;
 
+    // While the passives were never read: tried again each refresh for this long after an area change, then this often.
+    private const int QuickRetryMs = 10_000;
+    private const int SlowRetryMs = 5000;
+
+    // The ids of the endgame's maps start with this ("MapGrimhaven"); those of the campaign's areas don't ("G1_1").
+    private const string MapIdPrefix = "Map";
+
     private readonly GameController _game;
     private readonly CorruptionSettings _settings;
     private readonly AtlasTree _tree;
@@ -27,6 +34,8 @@ internal sealed class AtlasPassivesMenu
     private IReadOnlyList<AtlasMasterPassive> _gameMasters;
     private long _nextRefresh;
     private bool _readPending = true;
+    private long _requestedAt = Environment.TickCount64;
+    private long _nextRetry;
     private bool _panelOpen;
 
     public AtlasPassivesMenu(GameController game, CorruptionSettings settings)
@@ -45,12 +54,13 @@ internal sealed class AtlasPassivesMenu
     public void RequestRead()
     {
         _readPending = true;
-        _nextRefresh = 0;
+        _nextRefresh = _nextRetry = 0;
+        _requestedAt = Environment.TickCount64;
     }
 
     /// <summary>
-    /// The setup. The passives are only read after an area change, while the Atlas passive tree is open, and once more when it
-    /// closes.
+    /// The setup. The passives are only read after an area change (until there is something), while the Atlas passive tree is
+    /// open, and once more when it closes.
     /// </summary>
     public AtlasSetup Update()
     {
@@ -68,10 +78,11 @@ internal sealed class AtlasPassivesMenu
             return Current;
         _nextRefresh = now + RefreshMs;
 
-        if (_readPending || panelOpen)
+        if (panelOpen || _readPending && now >= _nextRetry)
         {
-            ReadPassives();
-            _readPending = false;
+            ReadPassives(panelOpen);
+            _readPending = _tree.Stats == null;
+            _nextRetry = now - _requestedAt < QuickRetryMs ? 0 : now + SlowRetryMs;
         }
 
         Refresh();
@@ -79,10 +90,10 @@ internal sealed class AtlasPassivesMenu
     }
 
     // What the game doesn't give stays as last read, unless this is another character.
-    private void ReadPassives()
+    private void ReadPassives(bool treeOpen)
     {
         var character = _tree.Character;
-        _tree.Read();
+        _tree.Read(treeOpen);
         if (_tree.Character != character)
             _gameMasters = null;
         _gameMasters = _masters.ReadActive() ?? _gameMasters;
@@ -105,14 +116,14 @@ internal sealed class AtlasPassivesMenu
             Current = AtlasPassives.Read(_gameStats, mapStats, areaLevel, true, areaName, biomeName,
                 _gameMasters?.Select(p => p.Id).ToList()) with
             {
-                NotFound = _gameMasters == null,
+                NotFound = _gameMasters == null && InMap,
             };
         }
         else
         {
             Current = AtlasPassives.Read(AtlasPassives.ManualStats(passives), mapStats, areaLevel, false, areaName, biomeName) with
             {
-                NotFound = _settings.ReadAtlasFromGame,
+                NotFound = _settings.ReadAtlasFromGame && InMap,
             };
         }
     }
@@ -136,6 +147,9 @@ internal sealed class AtlasPassivesMenu
            && rows[id - 1]?.Id is { Length: > 0 } name
             ? name
             : null;
+
+    // An endgame map, or an area whose id can't be read. Elsewhere the Atlas passives don't matter.
+    private bool InMap => _game?.Area?.CurrentArea?.Area?.Id is not { Length: > 0 } id || id.StartsWith(MapIdPrefix, StringComparison.Ordinal);
 
     // Towns and hideouts: area level, biome and the Atlas stats there say nothing about a map.
     private bool InPeacefulArea => _game?.Area?.CurrentArea is null or { IsHideout: true } or { IsTown: true } or { IsPeaceful: true };

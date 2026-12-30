@@ -22,8 +22,10 @@ internal sealed class NinjaPrices(GameController game, Action<string> logError) 
     private Dictionary<string, BaseItemType> _baseItemTypesByName;
     private Dictionary<int, Essence[]> _essencesByTier;
     private readonly Dictionary<string, (double? Price, long At)> _cache = new(StringComparer.Ordinal);
-    private readonly Dictionary<int, (List<(Essence, double)> Prices, long At)> _tierCache = new();
-    private (List<(Essence, double)> Prices, long At) _corruptedCache;
+    private readonly Dictionary<int, PricedTypes> _tierCache = new();
+    private PricedTypes _corruptedCache;
+
+    private sealed record PricedTypes(List<(Essence, double)> Prices, Essence[] Unpriced, long At);
 
     /// <summary>NinjaPricer is loaded and answering.</summary>
     public bool Available
@@ -49,11 +51,14 @@ internal sealed class NinjaPrices(GameController game, Action<string> logError) 
         }
     }
 
+    /// <summary>NinjaPricer has some prices for essences; it has none while it is still loading them.</summary>
+    public bool HasEssencePrices => CorruptedPrices.Count > 0 || TierPrices(Essence.Perfect).Count > 0 || TierPrices(Essence.Greater).Count > 0;
+
     public void Clear()
     {
         _cache.Clear();
         _tierCache.Clear();
-        _corruptedCache = default;
+        _corruptedCache = null;
     }
 
     /// <summary>The item's price; null when it has none.</summary>
@@ -83,25 +88,32 @@ internal sealed class NinjaPrices(GameController game, Action<string> logError) 
 
     public double? Price(Essence essence) => Price(essence.BaseName);
 
-    public IReadOnlyList<(Essence Essence, double Price)> TierPrices(int tier)
+    public IReadOnlyList<(Essence Essence, double Price)> TierPrices(int tier) => Tier(tier).Prices;
+
+    /// <summary>The regular essences of the tier that have no price.</summary>
+    public IReadOnlyList<Essence> UnpricedOfTier(int tier) => Tier(tier).Unpriced;
+
+    public IReadOnlyList<(Essence Essence, double Price)> CorruptedPrices => Corrupted.Prices;
+
+    /// <summary>The corrupted essences that have no price.</summary>
+    public IReadOnlyList<Essence> UnpricedCorrupted => Corrupted.Unpriced;
+
+    private PricedTypes Tier(int tier)
     {
         var now = Environment.TickCount64;
-        if (_tierCache.TryGetValue(tier, out var cached) && now - cached.At < PriceCacheMs)
-            return cached.Prices;
-
-        var prices = Priced(EssencesByTier().GetValueOrDefault(tier, []));
-        _tierCache[tier] = (prices, now);
-        return prices;
+        if (!_tierCache.TryGetValue(tier, out var cached) || now - cached.At >= PriceCacheMs)
+            _tierCache[tier] = cached = Priced(EssencesByTier().GetValueOrDefault(tier, []), now);
+        return cached;
     }
 
-    public IReadOnlyList<(Essence Essence, double Price)> CorruptedPrices
+    private PricedTypes Corrupted
     {
         get
         {
             var now = Environment.TickCount64;
-            if (_corruptedCache.Prices == null || now - _corruptedCache.At >= PriceCacheMs)
-                _corruptedCache = (Priced(Essence.AllCorrupted), now);
-            return _corruptedCache.Prices;
+            if (_corruptedCache == null || now - _corruptedCache.At >= PriceCacheMs)
+                _corruptedCache = Priced(Essence.AllCorrupted, now);
+            return _corruptedCache;
         }
     }
 
@@ -109,8 +121,12 @@ internal sealed class NinjaPrices(GameController game, Action<string> logError) 
     public (double Min, double Max)? CorruptedRange
         => CorruptedPrices is { Count: > 0 } prices ? (prices.Min(p => p.Price), prices.Max(p => p.Price)) : null;
 
-    private List<(Essence, double)> Priced(IEnumerable<Essence> essences)
-        => essences.Select(e => (Essence: e, Price: Price(e))).Where(x => x.Price != null).Select(x => (x.Essence, x.Price!.Value)).ToList();
+    private PricedTypes Priced(IEnumerable<Essence> essences, long now)
+    {
+        var all = essences.Select(e => (Essence: e, Price: Price(e))).ToList();
+        return new PricedTypes(all.Where(x => x.Price != null).Select(x => (x.Essence, x.Price!.Value)).ToList(),
+            all.Where(x => x.Price == null).Select(x => x.Essence).ToArray(), now);
+    }
 
     // Every regular essence the game has, by tier: those whose name comes in two or more tiers (an essence type), so
     // one-off items named like an essence are left out.

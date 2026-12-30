@@ -43,7 +43,7 @@ You could hit Freed and only apply 1 corruption when you have guaranteed 2 corru
 
 These data were tested off ~200 corruption results in T15 in 1.0
 
-The plugin works out every possible result and its price, then compares the average with what you have now and what the orbs cost. Monoliths with Lesser or Normal essences only get prices. If an essence or the Vaal Orb has no price, there is no advice and the overlay says what is missing.
+The plugin works out every possible result and its price, then compares the average with what you have now and what the orbs cost. Monoliths with Lesser or Normal essences only get prices. If one of its essences, the Vaal Orb or a corrupted essence it could become has no price, there is no advice and the monolith says what is missing. If only some of the random Greater or Perfect essences have no price, there still is advice, and a line above the numbers names them.
 
 EXALT is only suggested when your Atlas passives allow it and you carry an Exalted Orb. Turn on **Corrupt only** to never see it.
 
@@ -118,7 +118,7 @@ These settings don't apply to EXALT. After an EXALT the next advice can still be
 
 These are read from the game. To set them yourself, turn off **Corruption > Read Atlas passives from game**.
 
-If a monolith says "Open Atlas and Master panels" instead of the advice, do that once. This is needed each time you start the game. Until then, Doryani's Science counts only if you tick it in the settings. To hide the warning and see the advice anyway, turn off **Corruption > Warn when Atlas passives aren't found**.
+If a monolith says "Open Atlas and Master panels" instead of the advice, do that once. This is needed each time you start the game. Until then, Doryani's Science counts only if you tick it in the settings. It also clears when you have no Atlas passives yet, and it never shows in campaign areas. To hide the warning and see the advice anyway, turn off **Corruption > Warn when Atlas passives aren't found**.
 
 | Passive | Effect on essences |
 |---|---|
@@ -177,9 +177,9 @@ An action is only given once the label, the game's essence list and the essence 
 |---|---|---|
 | Click timeout | 80 ms | How long an orb may take to show its effect, plus 3 times your latency |
 | Give up | 5000 ms | How long to `Wait` after this click before it becomes `Leave`. Also the longest click timeout, and the one used when the latency can't be read |
-| Failed clicks | 10 | After this many clicks in a row without effect, the action is `Leave` |
+| Failed clicks | 10 | After this many clicks in a row without effect, that orb's action is `Leave`, until the monolith changes |
 
-It returns at once: true when the click is noted, false when that orb isn't the current advice for the monolith. It doesn't tell whether the orb worked; `GetAction` does. The action is `Wait` until the game shows the orb's effect. If the essences changed with it, the next action follows at once; if they didn't, as when a Vaal Orb does nothing, it waits 1 second in case they are still on their way. An orb that did nothing within the click timeout and is still in your inventory is advised again.
+It returns at once: true when the click is noted, false when that orb isn't the current advice for the monolith. It doesn't tell whether the orb worked; `GetAction` does. The action is `Wait` until the game shows the orb's effect. If the essences changed with it, the next action follows at once; if they didn't, as when a Vaal Orb does nothing, it waits 1 second in case they are still on their way. An orb that did nothing within the click timeout and is still in your inventory is advised again. If the orb is gone but the monolith didn't change, the action becomes `Leave` after the give-up time; 5 seconds later the click counts as failed and there is advice again.
 
 ### Hiding parts of the overlay
 

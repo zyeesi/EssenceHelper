@@ -146,6 +146,15 @@ public static class CorruptionModel
     public static bool IsSupported(IReadOnlyList<Essence> essences)
         => essences.All(e => !e.IsRegular || e.Tier >= LowestModelledTier);
 
+    /// <summary>
+    /// Whether an essence can become a random corrupted one: that takes a Perfect essence and an Upgrade. Without a Perfect
+    /// one, an Exalted Orb or an earlier corruption has to make it first.
+    /// </summary>
+    /// <param name="exalts">How many Exalted Orbs can be used.</param>
+    public static bool CanMakeCorrupted(IReadOnlyList<Essence> essences, CorruptionRules rules, int exalts)
+        => exalts > 0 || rules.GuaranteedCorruptions + (rules.ExtraCorruptionChance > 0 ? 1 : 0) > 1
+           || essences.Any(e => e is { IsRegular: true, Tier: Essence.Perfect });
+
     public static CorruptionResult Evaluate(IReadOnlyList<Essence> essences, CorruptionRules rules, IEssencePrices prices,
         CorruptionCosts costs, CorruptionStep step, CorruptionTrace trace = null)
         => new Walk(rules, prices, costs, step, trace).Run(essences);

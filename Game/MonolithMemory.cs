@@ -8,6 +8,10 @@ namespace EssenceHelper;
 /// <summary>Reads what HUD leaves out of the Monolith component, at the places in GameOffsets.</summary>
 internal static class MonolithMemory
 {
+    // The uint32 before the monster id.
+    private const uint SealedState = 0x101;
+    private const uint ReleasedState = 0x104;
+
     /// <summary>The monolith's essences from memory, hidden ones included; null if the list can't be read.</summary>
     public static List<BaseItemType> ReadEssences(IMemory memory, IReadOnlyDictionary<long, BaseItemType> items, long component)
     {
@@ -42,6 +46,12 @@ internal static class MonolithMemory
 
     public static uint ReadSealedMonsterId(IMemory memory, long component)
         => IsPointer(component) && Read(memory, component + GameOffsets.MonolithMonsterId, 8) is { } bytes ? BitConverter.ToUInt32(bytes, 0) : 0;
+
+    /// <summary>Whether the monolith's monster was released, by the monolith itself; null when it doesn't say.</summary>
+    public static bool? ReadReleased(IMemory memory, long component)
+        => IsPointer(component) && Read(memory, component + GameOffsets.MonolithMonsterId - sizeof(uint), 8) is { } bytes
+            ? BitConverter.ToUInt32(bytes, 0) switch { SealedState => false, ReleasedState => true, _ => null }
+            : null;
 
     private static bool IsPointer(long value) => value > 0x10000 && value < 0x7FFF_FFFF_FFFF && (value & 7) == 0;
 

@@ -65,19 +65,21 @@ internal sealed class EssenceBridge(EssenceActions actions, PlayerInventory inve
         if (view.IsCorrupted)
             return new(EssenceAction.Open, "Corrupted");
         if (!CorruptionModel.IsSupported(view.AllEssences))
-            return new(EssenceAction.Open, "Lesser and normal essences aren't worth an orb");
+            return new(EssenceAction.Open, CorruptionAdvice.NotWorthAnOrb);
         if (settings.Corruption.WarnAtlasNotRead && view.Atlas.NotFound)
-            return new(EssenceAction.Leave, "Open Atlas and Master panels");
+            return new(EssenceAction.Leave, CorruptionAdvice.AtlasNotFound);
         if (!prices.Available)
-            return new(EssenceAction.Leave, "NinjaPricer isn't running");
+            return new(EssenceAction.Leave, CorruptionAdvice.NoNinjaPricer);
+        if (!prices.HasEssencePrices)
+            return new(EssenceAction.Leave, CorruptionAdvice.NoPricesYet);
         if (unpriced is { Count: > 0 })
             return new(EssenceAction.Leave, $"No price for {string.Join(", ", unpriced)}");
         if (orbs.Exalted == null || orbs.Vaal == null)
             return new(EssenceAction.Wait, "Can't read the inventory");
         if (view.Corruption is not { } decision)
-            return new(EssenceAction.Wait, "Calculating");
+            return new(EssenceAction.Wait, CorruptionAdvice.Calculating);
         if (view.Recalculating)
-            return new(EssenceAction.Wait, "Calculating with new prices");
+            return new(EssenceAction.Wait, CorruptionAdvice.Recalculating);
 
         var profit = decision.Result.ExpectedProfit;
         if (!decision.Go)

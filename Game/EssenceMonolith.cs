@@ -108,6 +108,10 @@ internal sealed class EssenceMonolith(Entity entity, GameController game)
 
     public EssenceMonster SealedMonster => EssenceMonster.Find(SealedMonsterId);
 
-    /// <summary>The monster is out: the monolith has nothing left to price or advise on.</summary>
-    public bool IsReleased => SealedMonster?.InsideMonolith == false;
+    /// <summary>
+    /// The monster is out: the monolith has nothing left to price or advise on. Once the monster isn't loaded any more, the
+    /// monolith itself has to tell; null when it doesn't either.
+    /// </summary>
+    public bool? IsReleased => SealedMonster?.InsideMonolith is { } inside ? !inside
+        : Component is { } c ? MonolithMemory.ReadReleased(game.Memory, c.Address) : null;
 }

@@ -156,6 +156,10 @@ public static class CorruptionGuess
 
     private sealed class Searcher(IReadOnlyList<Essence> after, bool ordered)
     {
+        private readonly int[] _targetRanks = after.Select(Slot.RankOf).ToArray();
+
+        // States that can't become the after list with that many outcomes left.
+        private readonly HashSet<string> _dead = new(StringComparer.Ordinal);
         private List<Explanation> _found;
         private HashSet<string> _seen;
 
@@ -167,30 +171,38 @@ public static class CorruptionGuess
             return _found;
         }
 
-        private void Visit(Slot[] state, int left, List<Step> steps)
+        // Returns whether any explanation goes through this state.
+        private bool Visit(Slot[] state, int left, List<Step> steps)
         {
-            if (state.Length > after.Count || after.Count - state.Length > left || ordered && !Reachable(state))
-                return;
+            if (state.Length > after.Count || after.Count - state.Length > left || ordered && FewestOutcomes(state) > left)
+                return false;
 
             if (left == 0)
             {
+                if (!Matches(state))
+                    return false;
                 var explanation = new Explanation(steps.ToList());
-                if (Matches(state) && _seen.Add(explanation.Text))
+                if (_seen.Add(explanation.Text))
                     _found.Add(explanation);
-                return;
+                return true;
             }
 
+            var key = Key(state, left);
+            if (_dead.Contains(key))
+                return false;
+
+            var any = false;
             if (state.Length < after.Count)
             {
                 foreach (var tier in AddedEssenceOdds.Tiers)
                 {
                     var kind = tier == Essence.Greater ? Add : SpecialAdd;
-                    Try([.. state, new Slot(Kind.AnyOfTier, null, tier, true)], left, steps, new Step(kind, $"Add {Essence.TierNameOf(tier)}"));
+                    any |= Try([.. state, new Slot(Kind.AnyOfTier, null, tier, true)], left, steps, new Step(kind, $"Add {Essence.TierNameOf(tier)}"));
                 }
             }
 
             if (state.Any(s => s.Kind != Kind.AnyOfTier))
-                Try(state.Select(s => s.Rerolled()).ToArray(), left, steps, new Step(Reroll, Reroll));
+                any |= Try(state.Select(s => s.Rerolled()).ToArray(), left, steps, new Step(Reroll, Reroll));
 
             foreach (var targets in UpgradeTargets(state))
             {
@@ -198,22 +210,34 @@ public static class CorruptionGuess
                 foreach (var i in targets)
                     next[i] = state[i].Upgraded();
                 var kind = targets.Count == 1 ? Upgrade : $"{Upgrade} x{targets.Count}";
-                Try(next, left, steps, new Step(kind, $"{Upgrade} {string.Join(" + ", targets.Select(i => state[i].Name))}"));
+                any |= Try(next, left, steps, new Step(kind, $"{Upgrade} {string.Join(" + ", targets.Select(i => state[i].Name))}"));
             }
+
+            if (!any)
+                _dead.Add(key);
+            return any;
         }
 
-        private void Try(Slot[] next, int left, List<Step> steps, Step step)
+        private bool Try(Slot[] next, int left, List<Step> steps, Step step)
         {
             steps.Add(step);
-            Visit(next, left - 1, steps);
+            var found = Visit(next, left - 1, steps);
             steps.RemoveAt(steps.Count - 1);
+            return found;
+        }
+
+        // Without order, the same essences in another order are the same state.
+        private string Key(Slot[] state, int left)
+        {
+            var slots = state.Select(s => s.Kind == Kind.Exact ? s.Essence.BaseName : $"{s.Kind}{s.Tier}");
+            return $"{left}|{string.Join("|", ordered ? slots : slots.Order(StringComparer.Ordinal))}";
         }
 
         // Ordered: every non-empty set of upgradable essences whose upgrade can still match. Unordered: one at a time.
         private IEnumerable<List<int>> UpgradeTargets(Slot[] state)
         {
             var candidates = Enumerable.Range(0, state.Length)
-                .Where(i => state[i].CanUpgrade && (!ordered || CanReach(state[i].Upgraded(), after[i])))
+                .Where(i => state[i].CanUpgrade && (!ordered || CanReach(state[i].Upgraded(), i)))
                 .ToList();
             if (!ordered)
                 return candidates.Select(i => new List<int> { i });
@@ -222,19 +246,48 @@ public static class CorruptionGuess
                 .Select(mask => candidates.Where((_, bit) => (mask & (1 << bit)) != 0).ToList());
         }
 
-        // A slot can still become the essence: ranks only go up, except corrupted back to Perfect by a Reroll.
-        private static bool CanReach(Slot slot, Essence target)
-            => slot.Rank <= Slot.RankOf(target) || slot.Rank == Essence.HighestTier + 1 && Slot.RankOf(target) == Essence.HighestTier;
-
-        private bool Reachable(Slot[] state)
+        // A slot can still become the essence: ranks only go up, except corrupted back to Perfect by a Reroll. No outcome
+        // gives a special essence.
+        private bool CanReach(Slot slot, int index)
         {
-            for (var i = 0; i < state.Length; i++)
+            var target = after[index];
+            if (target.Kind == EssenceKind.Special)
+                return slot.Fits(target);
+            return slot.Rank <= _targetRanks[index] || slot.Rank == Essence.HighestTier + 1 && _targetRanks[index] == Essence.HighestTier;
+        }
+
+        // At least this many more outcomes are needed to get the after list, in order; int.MaxValue when it's impossible.
+        // Each missing essence is an Add of its own, one Upgrade moves an essence one rank, and one Reroll is enough for all.
+        private int FewestOutcomes(Slot[] state)
+        {
+            var upgrades = 0;
+            var reroll = 0;
+            for (var i = 0; i < after.Count; i++)
             {
-                if (!CanReach(state[i], after[i]))
-                    return false;
+                var target = after[i];
+                if (i >= state.Length)
+                {
+                    if (target.Kind == EssenceKind.Special || _targetRanks[i] < Essence.Greater)
+                        return int.MaxValue;
+                    if (target.Kind == EssenceKind.Corrupted)
+                        upgrades = Math.Max(upgrades, 1);
+                    continue;
+                }
+
+                var slot = state[i];
+                if (slot.Fits(target))
+                    continue;
+                if (!CanReach(slot, i))
+                    return int.MaxValue;
+
+                // Known, and not just a lower tier of the target or on its way to a corrupted essence; or already corrupted.
+                var rank = Math.Min(slot.Rank, Essence.HighestTier);
+                if (!slot.CanUpgrade || slot.Kind == Kind.Exact && target.IsRegular && slot.Essence.Name != target.Name)
+                    reroll = 1;
+                upgrades = Math.Max(upgrades, _targetRanks[i] - rank);
             }
 
-            return true;
+            return after.Count - state.Length + upgrades + reroll;
         }
 
         private bool Matches(Slot[] state)

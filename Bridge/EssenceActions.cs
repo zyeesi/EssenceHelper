@@ -69,10 +69,16 @@ internal sealed class EssenceActions
 
     private const int ClickTimeoutRoundTrips = 3;
 
+    /// <summary>
+    /// A click whose orb is gone, but that changed nothing on the monolith, is forgotten this long after it became Leave: the
+    /// orb went somewhere else.
+    /// </summary>
+    public const int ForgetClickMs = 5000;
+
     // Without an update for this long the plugin is off, or the label was off screen.
     private const long StaleMs = 1000;
 
-    private sealed record Click(string Action, long? ExaltedCount, int? Orbs, long At, long TimeoutMs);
+    private sealed record Click(string Action, long? ExaltedCount, int? Orbs, long At, long TimeoutMs, long GiveUpMs);
 
     private sealed class Entry
     {
@@ -84,7 +90,10 @@ internal sealed class EssenceActions
         public long UpdatedAt;
         public OrbCounts Orbs;
         public Click Pending;
+
+        // Clicks of FailedAction without effect in a row.
         public int FailedClicks;
+        public string FailedAction;
         public int MaxFailedClicks = DefaultMaxFailedClicks;
         public Essence[] Essences;
         public EssenceAdvice Result;
@@ -135,10 +144,15 @@ internal sealed class EssenceActions
 
             var unsettled = Unsettled(e, now);
             if (unsettled == null)
+            {
+                // Something worked, whoever clicked it.
+                if (e.Settled is { } before && HasChanged(before, reading))
+                    e.FailedClicks = 0;
                 e.Settled = reading;
+            }
 
             var result = unsettled is { } reason ? new EssenceAdvice(EssenceAction.Wait, reason)
-                : e.FailedClicks >= e.MaxFailedClicks && next.Action is EssenceAction.Exalt or EssenceAction.Corrupt
+                : e.FailedClicks >= e.MaxFailedClicks && next.Action == e.FailedAction
                     ? new EssenceAdvice(EssenceAction.Leave, $"{next.Action} clicked {e.FailedClicks} times without effect")
                     : next;
             if (result.Action != EssenceAction.Wait)
@@ -166,6 +180,11 @@ internal sealed class EssenceActions
                 e.Pending = null;
                 e.FailedClicks = 0;
             }
+            else if (now - click.At >= click.GiveUpMs + ForgetClickMs && e.Reading.IsComplete
+                     && now - e.ReadingSince >= CorruptionTracker.SteadyReadMs)
+            {
+                Failed(e, click);
+            }
             else if (now - click.At < click.TimeoutMs || e.Orbs.Of(click.Action) is not { } left || left < click.Orbs)
             {
                 // Still in time, or the orb is gone (or may be): clicking again could use a second one.
@@ -173,8 +192,7 @@ internal sealed class EssenceActions
             }
             else
             {
-                e.Pending = null;
-                e.FailedClicks++;
+                Failed(e, click);
             }
         }
 
@@ -182,6 +200,18 @@ internal sealed class EssenceActions
             return "The label and the game's essence list don't agree yet";
         return now - e.ReadingSince < HoldMs(e.Settled, e.Reading) ? "The essences just changed" : null;
     }
+
+    private static void Failed(Entry e, Click click)
+    {
+        e.Pending = null;
+        e.FailedClicks = e.FailedAction == click.Action ? e.FailedClicks + 1 : 1;
+        e.FailedAction = click.Action;
+    }
+
+    // An exalted_count that can't be read for a moment is not a change.
+    private static bool HasChanged(MonolithReading before, MonolithReading now)
+        => before.IsCorrupted != now.IsCorrupted || before.Essences != now.Essences
+           || before.ExaltedCount is { } a && now.ExaltedCount is { } b && a != b;
 
     /// <summary>
     /// How long a complete reading has to hold. An orb changes a state (is_corrupted or exalted_count) and the essences:
@@ -246,7 +276,7 @@ internal sealed class EssenceActions
             var timeout = latencyMs is > 0 and var latency
                 ? Math.Min(Math.Max(0, clickTimeoutMs ?? DefaultClickTimeoutMs) + ClickTimeoutRoundTrips * (long)latency, e.GiveUpMs)
                 : e.GiveUpMs;
-            e.Pending = new Click(action, e.Reading.ExaltedCount, e.Orbs.Of(action), now, timeout);
+            e.Pending = new Click(action, e.Reading.ExaltedCount, e.Orbs.Of(action), now, timeout, e.GiveUpMs);
             e.WaitingSince = now;
             e.Result = new EssenceAdvice(EssenceAction.Wait, $"{action} clicked");
             return true;

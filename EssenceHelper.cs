@@ -28,6 +28,9 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
     private EssenceBridge _bridge;
     private OverlayRenderer _renderer;
 
+    // The monoliths in this area whose monster is out. Remembered, because the monster can be gone before the label is.
+    private readonly HashSet<long> _releasedMonoliths = [];
+
     private readonly List<MonolithView> _monoliths = [];
     private List<ReleasedMonsterView> _releasedViews = [];
 
@@ -80,6 +83,7 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         _tracker.Clear();
         _released.Clear();
         _releasedViews = [];
+        _releasedMonoliths.Clear();
         _actions.Clear();
     }
 
@@ -105,7 +109,7 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
                 continue;
 
             var monolith = new EssenceMonolith(labelOnGround.ItemOnGround, GameController);
-            if (monolith.IsReleased)
+            if (IsReleased(monolith))
             {
                 _actions.Released(monolith.Id);
                 continue;
@@ -116,6 +120,21 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
             if (Settings.Display.ShowReleasedEssences && monolith.SealedMonsterId is var monsterId and not 0)
                 _released.Watch(monolith, monsterId);
         }
+    }
+
+    private bool IsReleased(EssenceMonolith monolith)
+    {
+        switch (monolith.IsReleased)
+        {
+            case true:
+                _releasedMonoliths.Add(monolith.Id);
+                break;
+            case false:
+                _releasedMonoliths.Remove(monolith.Id);
+                break;
+        }
+
+        return _releasedMonoliths.Contains(monolith.Id);
     }
 
     private MonolithView View(EssenceMonolith monolith, MonolithLabel label, AtlasSetup atlas)
@@ -144,25 +163,54 @@ public class EssenceHelper : BaseSettingsPlugin<EssenceHelperSettings>
         }
 
         CorruptionDecision? corruption = null;
-        var recalculating = false;
+        bool recalculating = false, slow = false;
         string[] unpriced = null;
         if (!isCorrupted && unreadHidden == 0 && essences.Length > 0 && CorruptionModel.IsSupported(essences))
         {
-            unpriced = _advisor.Unpriced(essences);
+            var exalts = UsableExalts(states, atlas);
+            unpriced = _advisor.Unpriced(essences, atlas, exalts);
             if (unpriced.Length == 0)
-                corruption = _advisor.Advise(essences, atlas, UsableExalts(states, atlas), out recalculating);
+                corruption = _advisor.Advise(essences, atlas, exalts, out recalculating, out slow);
         }
 
-        var view = new MonolithView(monolith.Id, label, shown, hidden, unreadHidden, isCorrupted, corruption, atlas,
-            unpriced is { Length: > 0 } ? ["Can't advise, no price for:", .. unpriced] : _tracker.NoticeFor(monolith.Id), essences,
+        var warnings = new List<string>();
+        if (corruption != null)
+        {
+            if (slow)
+                warnings.Add(CorruptionAdvice.Recalculating);
+            if (_advisor.LeftOut() is { } leftOut)
+                warnings.Add(leftOut);
+        }
+
+        var notice = !isCorrupted ? NoAdvice(essences, unpriced, slow)
+            : _tracker.NoticeFor(monolith.Id) is { } lines ? new Notice(lines)
+            : null;
+        var view = new MonolithView(monolith.Id, label, shown, hidden, unreadHidden, isCorrupted, corruption, atlas, notice, essences,
             corruption is { Go: true } d ? CorruptionAdvice.MissingOrb(d.Result.Step, _inventory.ExaltedOrbs, _inventory.VaalOrbs) : null,
-            recalculating);
+            recalculating, warnings);
         var settled = _bridge.Update(monolith, view, states, fromMemory, unpriced);
 
         // Only a readable state counts here: a monolith whose state went away (released, unloaded) wasn't Vaaled.
         if (Settings.Debug.WriteCorruptionLog && unreadHidden == 0 && states.IsCorrupted is { } vaaled)
             _tracker.Track(monolith, essences, vaaled, states.ExaltedCount, settled, atlas);
         return view;
+    }
+
+    // Why a monolith that isn't corrupted has no advice; null when it has, or gets it in a moment.
+    private Notice NoAdvice(Essence[] essences, string[] unpriced, bool slow)
+    {
+        var showsAdvice = Settings.Display.ShowAdvice || Settings.Display.ShowCorruptionSummary;
+        if (!_prices.Available)
+            return showsAdvice || Settings.Price.DisplayPrices ? new Notice([CorruptionAdvice.NoNinjaPricer]) : null;
+        if (!_prices.HasEssencePrices)
+            return showsAdvice || Settings.Price.DisplayPrices ? new Notice([CorruptionAdvice.NoPricesYet]) : null;
+        if (!showsAdvice)
+            return null;
+        if (!CorruptionModel.IsSupported(essences))
+            return new Notice([CorruptionAdvice.NotWorthAnOrb], IsProblem: false);
+        if (unpriced is { Length: > 0 })
+            return new Notice(["Can't advise, no price for:", .. unpriced]);
+        return slow ? new Notice([CorruptionAdvice.Calculating], IsProblem: false) : null;
     }
 
     // The round trip to the server in ms.

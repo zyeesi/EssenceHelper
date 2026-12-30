@@ -52,9 +52,11 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
                 DrawAdvice(monolith, decision, region);
                 if (Display.ShowCorruptionSummary)
                     DrawBreakdown(monolith, decision, region);
+                else if (Display.ShowAdvice && monolith.Warnings.Count > 0)
+                    DrawNotice(monolith.TitleRect, new Notice([.. monolith.Warnings]), region);
             }
             else if (monolith.UnreadHidden > 0 && !monolith.IsCorrupted)
-                DrawNotice(monolith.TitleRect, [$"Can't advise: {monolith.UnreadHidden} essences hidden"], region);
+                DrawNotice(monolith.TitleRect, new Notice([$"Can't advise: {monolith.UnreadHidden} essences hidden"]), region);
             else if (monolith.Notice != null)
                 DrawNotice(monolith.TitleRect, monolith.Notice, region);
         }
@@ -120,9 +122,10 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
         }
     }
 
-    // Lines in a box just above the name bar; the first in the loss colour.
-    private void DrawNotice(RectangleF titleRect, string[] lines, RectangleF region)
+    // Lines in a box just above the name bar; the first in the loss colour when it's a problem.
+    private void DrawNotice(RectangleF titleRect, Notice notice, RectangleF region)
     {
+        var lines = notice.Lines;
         using (graphics.SetTextScale(TextScale))
         {
             var sizes = lines.Select(l => graphics.MeasureText(l)).ToArray();
@@ -136,7 +139,8 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
             var y = box.Center.Y - block.Y / 2;
             for (var i = 0; i < lines.Length; i++)
             {
-                graphics.DrawText(lines[i], new Vector2(box.Left + PanelPadding, y), i == 0 ? Display.LossColor : Display.PriceTextColor);
+                graphics.DrawText(lines[i], new Vector2(box.Left + PanelPadding, y),
+                    i == 0 && notice.IsProblem ? Display.LossColor : Display.PriceTextColor);
                 y += sizes[i].Y;
             }
         }
@@ -227,7 +231,7 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
     // Atlas passives weren't all read.
     private void DrawAdvice(MonolithView monolith, CorruptionDecision decision, RectangleF region)
     {
-        var warning = settings.Corruption.WarnAtlasNotRead && monolith.Atlas.NotFound ? "Open Atlas and Master panels" : null;
+        var warning = settings.Corruption.WarnAtlasNotRead && monolith.Atlas.NotFound ? CorruptionAdvice.AtlasNotFound : null;
         var headline = warning ?? (Display.ShowAdvice ? monolith.MissingOrb ?? decision.Headline : null);
         if (headline == null)
             return;
@@ -244,7 +248,7 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
         }
     }
 
-    // The numbers behind the advice, in a two-column table above the name bar.
+    // The numbers behind the advice, in a two-column table above the name bar, under the reason and the warnings.
     private void DrawBreakdown(MonolithView monolith, CorruptionDecision decision, RectangleF region)
     {
         var r = decision.Result;
@@ -295,9 +299,12 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
             }
 
             var tableWidth = widths.Sum() + LabelValueGap * 2 + ColumnGap;
-            var reasonSize = decision.Reason != null ? graphics.MeasureText(decision.Reason) : Vector2.Zero;
-            var blockSize = new Vector2(Math.Max(tableWidth, reasonSize.X),
-                reasonSize.Y + (decision.Reason != null ? LineGap : 0) + rows.Length * rowHeight);
+            var lines = monolith.Warnings.Select(w => (Text: w, Color: loss)).ToList();
+            if (decision.Reason != null)
+                lines.Insert(0, (decision.Reason, label));
+            var lineSizes = lines.Select(l => graphics.MeasureText(l.Text)).ToList();
+            var blockSize = new Vector2(Math.Max(tableWidth, lineSizes.Select(s => s.X).DefaultIfEmpty().Max()),
+                lineSizes.Sum(s => s.Y + LineGap) + rows.Length * rowHeight);
 
             var height = blockSize.Y + PanelPadding * 2;
             var area = new RectangleF(monolith.TitleRect.Left, monolith.TitleRect.Top - height, monolith.TitleRect.Width, height);
@@ -307,10 +314,10 @@ internal sealed class OverlayRenderer(Graphics graphics, EssenceHelperSettings s
 
             FillBox(box);
             var y = box.Center.Y - blockSize.Y / 2;
-            if (decision.Reason != null)
+            for (var i = 0; i < lines.Count; i++)
             {
-                graphics.DrawText(decision.Reason, new Vector2(box.Center.X - reasonSize.X / 2, y), label);
-                y += reasonSize.Y + LineGap;
+                graphics.DrawText(lines[i].Text, new Vector2(box.Center.X - lineSizes[i].X / 2, y), lines[i].Color);
+                y += lineSizes[i].Y + LineGap;
             }
 
             var tableLeft = box.Center.X - tableWidth / 2;

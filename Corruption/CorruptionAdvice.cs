@@ -19,6 +19,14 @@ public readonly record struct CorruptionDecision(CorruptionResult Result, bool G
 
 public static class CorruptionAdvice
 {
+    // Why there is no advice, or none that can be followed: shown on the monolith, and the bridge's reasons.
+    public const string NotWorthAnOrb = "Lesser and normal essences aren't worth an orb";
+    public const string NoNinjaPricer = "NinjaPricer isn't running";
+    public const string NoPricesYet = "NinjaPricer has no essence prices yet";
+    public const string AtlasNotFound = "Open Atlas and Master panels";
+    public const string Calculating = "Calculating";
+    public const string Recalculating = "Calculating with new prices";
+
     /// <summary>"EXALT - no Exalted Orb" or "CORRUPT - no Vaal Orb"; null when the player has it, or it can't be read.</summary>
     public static string MissingOrb(CorruptionStep step, int? exaltedOrbs, int? vaalOrbs) => step switch
     {

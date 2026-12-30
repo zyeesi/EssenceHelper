@@ -34,13 +34,17 @@ internal sealed record PricedEssence(Essence Essence, RectangleF Rect, double? P
     }
 }
 
+/// <param name="IsProblem">The first line gets the loss colour.</param>
+internal sealed record Notice(string[] Lines, bool IsProblem = true);
+
 /// <summary>What the overlay draws for one monolith this frame.</summary>
 /// <param name="Hidden">Essences read from memory that the label folds into "...and N other Essences".</param>
 /// <param name="UnreadHidden">Essences hidden by the label that memory couldn't supply; no advice then.</param>
-/// <param name="Notice">Lines to show above the monolith instead of advice, if any.</param>
+/// <param name="Notice">What to show above the monolith instead of advice, if anything.</param>
 /// <param name="AllEssences">Every essence the monolith holds, as the advice used them.</param>
 /// <param name="MissingOrb">The advice with the orb the player lacks for it, or null when nothing is missing.</param>
 /// <param name="Recalculating">Corruption is from before a price change, and the new result isn't ready yet.</param>
+/// <param name="Warnings">What to know about the advice's numbers, one line each.</param>
 internal sealed record MonolithView(
     long Id,
     MonolithLabel Label,
@@ -50,10 +54,11 @@ internal sealed record MonolithView(
     bool IsCorrupted,
     CorruptionDecision? Corruption,
     AtlasSetup Atlas,
-    string[] Notice,
+    Notice Notice,
     Essence[] AllEssences,
     string MissingOrb,
-    bool Recalculating)
+    bool Recalculating,
+    IReadOnlyList<string> Warnings)
 {
     public RectangleF TitleRect => Label.TitleRect;
 

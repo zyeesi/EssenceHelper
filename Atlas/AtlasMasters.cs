@@ -40,20 +40,29 @@ internal sealed partial class AtlasMasters(GameController game)
     // Larger elements hold the Atlas tree itself, not the panel.
     private const int MaxChildren = 32;
 
-    /// <summary>Reads the chosen master's allocated passives; null when the panel can't be read or isn't loaded yet.</summary>
+    /// <summary>
+    /// Reads the chosen master's allocated passives; empty when there are none or no master is chosen, null when the panel
+    /// can't be read or isn't loaded yet.
+    /// </summary>
     public IReadOnlyList<AtlasMasterPassive> ReadActive()
     {
-        var shown = ReadAll().Where(p => p.Shown).ToList();
-        return shown.Count > 0 && shown.All(p => p.State != NotLoaded) ? shown.Where(p => p.IsActive).ToList() : null;
+        if (FindRows() is not { } rows)
+            return null;
+
+        var all = ReadAll(rows);
+        var shown = all.Where(p => p.Shown).ToList();
+        if (shown.Count > 0)
+            return shown.All(p => p.State != NotLoaded) ? shown.Where(p => p.IsActive).ToList() : null;
+
+        // None shown: no master is chosen, or the panel isn't filled in yet. It is while it's on screen, and without any
+        // allocated passive it makes no difference.
+        return all.Count > 0 && all.All(p => p.State != NotLoaded) && (rows.IsVisible || all.All(p => p.State != Allocated)) ? [] : null;
     }
 
-    /// <summary>Every passive of every master; empty when the panel can't be found.</summary>
-    public List<AtlasMasterPassive> ReadAll()
+    // Every passive of every master.
+    private List<AtlasMasterPassive> ReadAll(Element rows)
     {
         var passives = new List<AtlasMasterPassive>();
-        if (FindRows() is not { } rows)
-            return passives;
-
         for (var r = 0; r < rows.ChildCount; r++)
         {
             var row = rows.GetChildAtIndex(r);

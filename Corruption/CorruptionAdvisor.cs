@@ -14,6 +14,12 @@ internal sealed class CorruptionAdvisor(NinjaPrices prices, EssenceHelperSetting
 {
     private const long PriceCheckMs = 1000;
 
+    // Most evaluations are done long before this; saying so any earlier would only flicker.
+    private const long SlowMs = 500;
+
+    // How many essences LeftOut names.
+    private const int MaxNamed = 3;
+
     /// <summary>What CorruptionAdvice.Decide needs, with the prices it was made from.</summary>
     private sealed record Evaluation(PriceSnapshot Prices, CorruptionResult Corrupt, CorruptionResult Exalt, double? ExaltFirst)
     {
@@ -32,6 +38,7 @@ internal sealed class CorruptionAdvisor(NinjaPrices prices, EssenceHelperSetting
     {
         public PriceSnapshot Prices;
         public long PricesCheckedAt;
+        public long StartedAt;
         public Task<Evaluation> Running;
         public Evaluation Done;
     }
@@ -44,20 +51,43 @@ internal sealed class CorruptionAdvisor(NinjaPrices prices, EssenceHelperSetting
     public void ClearLogged() => _logged.Clear();
 
     /// <summary>
-    /// What has no price of the essences and the Vaal Orb: counting those as 0 would make the advice wrong. Empty when all
-    /// have one, or without NinjaPricer.
+    /// What has no price although the advice would be wrong without it: the monolith's essences, the Vaal Orb, the corrupted
+    /// essences if one can come out, and all essences of a tier. Empty when all have one, or without NinjaPricer.
     /// </summary>
-    public string[] Unpriced(IReadOnlyList<Essence> essences)
-        => prices.Available
-            ? essences.Select(e => e.BaseName).Append(NinjaPrices.VaalOrb).Distinct().Where(n => prices.Price(n) == null).ToArray()
-            : [];
+    /// <param name="exalts">How many Exalted Orbs can still be used.</param>
+    public string[] Unpriced(IReadOnlyList<Essence> essences, AtlasSetup atlas, int exalts)
+    {
+        if (!prices.Available)
+            return [];
+
+        var missing = essences.Select(e => e.BaseName).Append(NinjaPrices.VaalOrb).Where(n => prices.Price(n) == null);
+        if (CorruptionModel.CanMakeCorrupted(essences, atlas.Rules, exalts))
+            missing = missing.Concat(prices.UnpricedCorrupted.Select(e => e.BaseName));
+        missing = missing.Concat(AddedEssenceOdds.Tiers.Where(t => prices.TierPrices(t).Count == 0)
+            .Select(t => $"any {Essence.TierNameOf(t)} essence"));
+        return missing.Distinct().ToArray();
+    }
+
+    /// <summary>
+    /// "No price, left out: Greater Ice, Perfect Ruin": the Greater and Perfect essences the advice doesn't count as possible
+    /// results. One of many hardly changes an average, so there still is advice. Null when all have a price.
+    /// </summary>
+    public string LeftOut()
+    {
+        var names = AddedEssenceOdds.Tiers.SelectMany(prices.UnpricedOfTier).Select(e => e.ShortName).ToList();
+        if (names.Count == 0)
+            return null;
+        var more = names.Count > MaxNamed ? $" and {names.Count - MaxNamed} more" : "";
+        return $"No price, left out: {string.Join(", ", names.Take(MaxNamed))}{more}";
+    }
 
     /// <summary>The advice for these essences; null without prices, and until the first evaluation is done.</summary>
     /// <param name="exalts">How many Exalted Orbs can still be used.</param>
     /// <param name="outdated">A price changed since, and the result with the new prices isn't ready.</param>
-    public CorruptionDecision? Advise(IReadOnlyList<Essence> essences, AtlasSetup atlas, int exalts, out bool outdated)
+    /// <param name="slow">The result with the current prices has been missing for a while.</param>
+    public CorruptionDecision? Advise(IReadOnlyList<Essence> essences, AtlasSetup atlas, int exalts, out bool outdated, out bool slow)
     {
-        outdated = false;
+        outdated = slow = false;
         if (!prices.Available)
             return null;
 
@@ -82,15 +112,18 @@ internal sealed class CorruptionAdvisor(NinjaPrices prices, EssenceHelperSetting
             if (entry.Prices == null || !current.SameAs(entry.Prices))
             {
                 entry.Prices = current;
+                entry.StartedAt = now;
                 var rules = atlas.Rules;
                 entry.Running = Task.Run(() => Evaluation.Of(essences, rules, current, exalts));
             }
         }
 
+        var isCurrent = ReferenceEquals(entry.Done?.Prices, entry.Prices);
+        slow = !isCurrent && now - entry.StartedAt >= SlowMs;
         if (entry.Done is not { } done)
             return null;
 
-        outdated = !ReferenceEquals(done.Prices, entry.Prices);
+        outdated = !isCurrent;
         var decision = Decide(done);
         if (settings.Debug.WriteLog)
             LogCalculation(key, essences, atlas, done.Prices, decision, done.Corrupt);
