@@ -56,8 +56,8 @@ internal sealed class EssenceActions
     // What OrbClicked uses for the options the other plugin leaves out.
 
     /// <summary>
-    /// A clicked orb that changed nothing after this long plus a few round trips to the server, and is still in the
-    /// inventory, wasn't used.
+    /// A clicked orb that changed nothing after this long, or a few round trips to the server if that is longer, and is
+    /// still in the inventory, wasn't used.
     /// </summary>
     public const int DefaultClickTimeoutMs = 80;
 
@@ -274,7 +274,7 @@ internal sealed class EssenceActions
             e.GiveUpMs = Math.Max(0, giveUpMs ?? DefaultGiveUpMs);
             e.MaxFailedClicks = Math.Max(1, maxFailedClicks ?? DefaultMaxFailedClicks);
             var timeout = latencyMs is > 0 and var latency
-                ? Math.Min(Math.Max(0, clickTimeoutMs ?? DefaultClickTimeoutMs) + ClickTimeoutRoundTrips * (long)latency, e.GiveUpMs)
+                ? Math.Min(Math.Max(clickTimeoutMs ?? DefaultClickTimeoutMs, ClickTimeoutRoundTrips * (long)latency), e.GiveUpMs)
                 : e.GiveUpMs;
             e.Pending = new Click(action, e.Reading.ExaltedCount, e.Orbs.Of(action), now, timeout, e.GiveUpMs);
             e.WaitingSince = now;

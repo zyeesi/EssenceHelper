@@ -175,7 +175,7 @@ An action is only given once the label, the game's essence list and the essence 
 
 | Option | Default | Meaning |
 |---|---|---|
-| Click timeout | 80 ms | How long an orb may take to show its effect, plus 3 times your latency |
+| Click timeout | 80 ms | How long an orb may take to show its effect, or 3 times your latency if that is longer |
 | Give up | 5000 ms | How long to `Wait` after this click before it becomes `Leave`. Also the longest click timeout, and the one used when the latency can't be read |
 | Failed clicks | 10 | After this many clicks in a row without effect, that orb's action is `Leave`, until the monolith changes |
 
